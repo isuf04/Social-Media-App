@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Django
+backend/.env
+db.sqlite3
+*.log
+
+# Node / Vite / Tailwind
+node_modules/
+frontend/dist/
+frontend/.env
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
