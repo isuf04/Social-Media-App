@@ -1,0 +1,276 @@
+{
+  "info": {
+    "name": "MiniSocial — Authentication",
+    "description": "Postman test cases for the MiniSocial auth endpoints. Run the requests top to bottom: Register and Login capture the tokens into collection variables used by Logout and Me.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8000/api" },
+    { "key": "accessToken", "value": "" },
+    { "key": "refreshToken", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Register — success",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/register/", "host": ["{{baseUrl}}"], "path": ["auth", "register", ""] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"yusuf\",\n  \"email\": \"yusuf@example.com\",\n  \"password\": \"StrongPass123!\",\n  \"first_name\": \"Yusuf\",\n  \"last_name\": \"Ali\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+              "pm.test('Tokens returned', () => {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.access).to.be.a('string');",
+              "    pm.expect(body.refresh).to.be.a('string');",
+              "});",
+              "pm.test('Password never exposed', () => {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.user.password).to.be.undefined;",
+              "});",
+              "const body = pm.response.json();",
+              "pm.collectionVariables.set('accessToken', body.access);",
+              "pm.collectionVariables.set('refreshToken', body.refresh);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Register — duplicate username fails",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/register/", "host": ["{{baseUrl}}"], "path": ["auth", "register", ""] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"yusuf\",\n  \"email\": \"other@example.com\",\n  \"password\": \"StrongPass456!\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+              "pm.test('Username error reported', () => {",
+              "    pm.expect(pm.response.json().username).to.not.be.undefined;",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Register — weak password fails",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/register/", "host": ["{{baseUrl}}"], "path": ["auth", "register", ""] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"newuser\",\n  \"email\": \"new@example.com\",\n  \"password\": \"123\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+              "pm.test('Password error reported', () => {",
+              "    pm.expect(pm.response.json().password).to.not.be.undefined;",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Login — success",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/login/", "host": ["{{baseUrl}}"], "path": ["auth", "login", ""] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"yusuf\",\n  \"password\": \"StrongPass123!\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('Tokens returned', () => {",
+              "    pm.expect(body.access).to.be.a('string');",
+              "    pm.expect(body.refresh).to.be.a('string');",
+              "});",
+              "pm.collectionVariables.set('accessToken', body.access);",
+              "pm.collectionVariables.set('refreshToken', body.refresh);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Login — wrong password fails",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/login/", "host": ["{{baseUrl}}"], "path": ["auth", "login", ""] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"yusuf\",\n  \"password\": \"WrongPass999!\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Me — authenticated",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+        ],
+        "url": { "raw": "{{baseUrl}}/auth/me/", "host": ["{{baseUrl}}"], "path": ["auth", "me", ""] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('Returns current user', () => {",
+              "    pm.expect(body.username).to.eql('yusuf');",
+              "    pm.expect(body.password).to.be.undefined;",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Me — without token fails",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/auth/me/", "host": ["{{baseUrl}}"], "path": ["auth", "me", ""] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Token refresh — success",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/token/refresh/", "host": ["{{baseUrl}}"], "path": ["auth", "token", "refresh", ""] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"refresh\": \"{{refreshToken}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('New access token returned', () => {",
+              "    pm.expect(body.access).to.be.a('string');",
+              "});",
+              "if (body.refresh) { pm.collectionVariables.set('refreshToken', body.refresh); }",
+              "if (body.access) { pm.collectionVariables.set('accessToken', body.access); }"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "9. Logout — blacklists refresh token",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+        ],
+        "url": { "raw": "{{baseUrl}}/auth/logout/", "host": ["{{baseUrl}}"], "path": ["auth", "logout", ""] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"refresh\": \"{{refreshToken}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10. Refresh — after logout fails",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/token/refresh/", "host": ["{{baseUrl}}"], "path": ["auth", "token", "refresh", ""] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"refresh\": \"{{refreshToken}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Blacklisted token rejected with 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
