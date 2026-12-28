@@ -10,7 +10,7 @@ from follows.models import Follow
 from posts.models import Post
 
 from .models import User
-from .services import avatar_storage
+from .services import avatar_storage, has_allowed_image_signature
 
 MAX_AVATAR_BYTES = 5 * 1024 * 1024
 ALLOWED_AVATAR_TYPES = {"image/jpeg", "image/png", "image/webp"}
@@ -163,7 +163,10 @@ class ProfileUpdateSerializer(serializers.Serializer):
     def validate_avatar(self, file):
         if file.size > MAX_AVATAR_BYTES:
             raise serializers.ValidationError("Avatar must be 5 MB or smaller.")
-        if file.content_type not in ALLOWED_AVATAR_TYPES:
+        if (
+            file.content_type not in ALLOWED_AVATAR_TYPES
+            or not has_allowed_image_signature(file)
+        ):
             raise serializers.ValidationError(
                 "Avatar must be a JPEG, PNG or WebP image."
             )

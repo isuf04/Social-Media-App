@@ -7,6 +7,12 @@ Keeping upload/delete/url logic in one class means image handling can change
 import uuid
 
 import cloudinary
+import cloudinary.uploader
+from cloudinary import CloudinaryImage
+
+
+class ImageUploadError(Exception):
+    """Raised when an upload cannot be performed, e.g. missing credentials."""
 
 
 class CloudinaryImageStorage:
@@ -20,6 +26,10 @@ class CloudinaryImageStorage:
 
     def upload(self, uploaded_file):
         """Stores the file on Cloudinary and returns its public id."""
+        if not cloudinary.config().cloud_name:
+            raise ImageUploadError(
+                "Image uploads are not configured: missing Cloudinary credentials."
+            )
         result = cloudinary.uploader.upload(
             uploaded_file,
             folder=self.folder,
@@ -47,7 +57,20 @@ class CloudinaryImageStorage:
         """Derives the display URL, or None when there is no image."""
         if not public_id:
             return None
-        return cloudinary.CloudinaryImage(public_id).build_url()
+        return CloudinaryImage(public_id).build_url()
+
+
+def has_allowed_image_signature(uploaded_file):
+    """Checks the file's actual magic bytes instead of trusting its declared
+    content type. Accepts JPEG, PNG and WebP; rewinds the file afterwards."""
+    uploaded_file.seek(0)
+    header = uploaded_file.read(12)
+    uploaded_file.seek(0)
+
+    is_jpeg = header.startswith(b"\xff\xd8\xff")
+    is_png = header.startswith(b"\x89PNG")
+    is_webp = header.startswith(b"RIFF") and header[8:12] == b"WEBP"
+    return is_jpeg or is_png or is_webp
 
 
 avatar_storage = CloudinaryImageStorage(CloudinaryImageStorage.AVATAR_FOLDER)

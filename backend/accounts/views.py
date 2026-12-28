@@ -16,7 +16,7 @@ from .serializers import (
     UserSerializer,
     UserSummarySerializer,
 )
-from .services import avatar_storage
+from .services import ImageUploadError, avatar_storage
 
 
 def user_list_queryset(search_term=None):
@@ -160,9 +160,15 @@ class OwnProfileView(generics.RetrieveUpdateAPIView):
         if "bio" in validated:
             profile.bio = validated["bio"]
         if "avatar" in validated:
-            replaced_avatar_id = profile.avatar_public_id
-            profile.avatar_public_id = avatar_storage.upload(validated["avatar"])
-            avatar_storage.delete(replaced_avatar_id)
+            try:
+                replaced_avatar_id = profile.avatar_public_id
+                profile.avatar_public_id = avatar_storage.upload(validated["avatar"])
+                avatar_storage.delete(replaced_avatar_id)
+            except ImageUploadError as exc:
+                return Response(
+                    {"avatar": [str(exc)]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         profile.save()
 
         response_serializer = ProfileSerializer(request.user, context={"request": request})

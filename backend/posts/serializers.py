@@ -4,7 +4,11 @@ from django.db import transaction
 from rest_framework import serializers
 
 from accounts.serializers import author_summary
-from accounts.services import post_image_storage
+from accounts.services import (
+    ImageUploadError,
+    has_allowed_image_signature,
+    post_image_storage,
+)
 
 from .models import Comment, Post, PostImage
 
@@ -85,7 +89,10 @@ class PostWriteSerializer(serializers.ModelSerializer):
     def validate_image(self, file):
         if file.size > MAX_POST_IMAGE_BYTES:
             raise serializers.ValidationError("Image must be 5 MB or smaller.")
-        if file.content_type not in ALLOWED_POST_IMAGE_TYPES:
+        if (
+            file.content_type not in ALLOWED_POST_IMAGE_TYPES
+            or not has_allowed_image_signature(file)
+        ):
             raise serializers.ValidationError(
                 "Image must be a JPEG, PNG or WebP file."
             )
@@ -115,7 +122,10 @@ class PostWriteSerializer(serializers.ModelSerializer):
         with transaction.atomic():
             post = Post.objects.create(**validated_data)
             if uploaded_file is not None:
-                public_id = post_image_storage.upload(uploaded_file)
+                try:
+                    public_id = post_image_storage.upload(uploaded_file)
+                except ImageUploadError as exc:
+                    raise serializers.ValidationError({"image": [str(exc)]})
                 PostImage.objects.create(post=post, public_id=public_id)
         return post
 
@@ -131,7 +141,10 @@ class PostWriteSerializer(serializers.ModelSerializer):
                 if existing is not None:
                     replaced_public_id = existing.public_id
                     existing.delete()
-                public_id = post_image_storage.upload(uploaded_file)
+                try:
+                    public_id = post_image_storage.upload(uploaded_file)
+                except ImageUploadError as exc:
+                    raise serializers.ValidationError({"image": [str(exc)]})
                 PostImage.objects.create(post=instance, public_id=public_id)
         if replaced_public_id:
             post_image_storage.delete(replaced_public_id)

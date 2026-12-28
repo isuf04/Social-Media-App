@@ -44,7 +44,7 @@ class Notification(models.Model):
         indexes = [
             models.Index(
                 fields=["recipient", "is_read", "created_at"],
-                name="idx_notifications_recipient_unread",
+                name="idx_notif_recipient_unread",
             )
         ]
         constraints = [

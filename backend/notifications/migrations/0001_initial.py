@@ -29,7 +29,7 @@ class Migration(migrations.Migration):
             options={
                 'db_table': 'notifications',
                 'ordering': ('-created_at',),
-                'indexes': [models.Index(fields=['recipient', 'is_read', 'created_at'], name='idx_notifications_recipient_unread')],
+                'indexes': [models.Index(fields=['recipient', 'is_read', 'created_at'], name='idx_notif_recipient_unread')],
                 'constraints': [models.UniqueConstraint(fields=('recipient', 'actor', 'verb', 'post'), name='uq_notifications_dedupe')],
             },
         ),

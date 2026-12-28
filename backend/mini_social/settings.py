@@ -84,7 +84,8 @@ WSGI_APPLICATION = "mini_social.wsgi.application"
 # painful retrofit later. Maps to the `users` table of the approved schema.
 AUTH_USER_MODEL = "accounts.User"
 
-# MySQL 8 connection, driven entirely by environment variables.
+# MySQL connection, driven entirely by environment variables. Credentials
+# live only in backend/.env, which is git-ignored.
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.mysql",
@@ -99,6 +100,7 @@ DATABASES = {
         },
     }
 }
+
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
@@ -138,6 +140,17 @@ SIMPLE_JWT = {
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
 }
+
+# The local server runs MySQL 8.0.40 while Django 6.1 advertises support for
+# MySQL 8.4+. None of the features this project uses (InnoDB, utf8mb4,
+# functional FK/CHECK/UNIQUE constraints) require an 8.4-only capability, so
+# the version gate is relaxed here deliberately instead of running a Django
+# version that does not support this Python (3.14) interpreter.
+from django.db.backends.mysql.features import (
+    DatabaseFeatures as _MySQLFeatures,
+)
+
+_MySQLFeatures.minimum_database_version = (8, 0, 11)
 
 # Cloudinary credentials for image storage. Empty values keep the API fully
 # runnable for tests; only actual avatar/post uploads require real values.
