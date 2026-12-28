@@ -1,0 +1,64 @@
+# Render Blueprint — MiniSocial backend web service.
+# Commit this file to the repository root; Render reads it on deployment.
+#
+# How to deploy:
+#   1. Push this repository to GitHub.
+#   2. Go to render.com → New → Blueprint.
+#   3. Connect the GitHub repo — Render reads this file automatically.
+#   4. Add every env var listed in backend/.env.example in the Render
+#      "Environment" panel (Secret Files or plain vars for non-secrets).
+#   5. Click "Apply" and wait for the build to finish (~5 min on first run).
+#
+# Database:
+#   Render does not offer a managed MySQL service (only managed PostgreSQL).
+#   For MySQL you have two options:
+#     a) Aiven for MySQL (aiven.io) — $5/mo Developer tier, external host.
+#        Set DB_HOST to the Aiven service hostname, DB_PORT 3306 or as given,
+#        and add `ssl_ca` path or `ssl_mode=REQUIRED` in DB_OPTIONS below.
+#     b) Self-hosted MySQL container on Render with a Render Disk ($7/mo).
+#        See: https://render.com/docs/deploy-mysql
+#
+# After deployment verify via:
+#   curl https://<service-name>.onrender.com/api/health/
+
+services:
+  - type: web
+    name: minisocial-backend
+    runtime: python
+    rootDir: backend
+    buildCommand: "./build.sh"
+    startCommand: "gunicorn mini_social.wsgi -c gunicorn.conf.py"
+    plan: free          # upgrade to starter ($7/mo) to avoid spin-down
+    region: oregon
+    envVars:
+      # Django core — override all of these in Render's Environment panel.
+      - key: SECRET_KEY
+        generateValue: true   # Render generates a secure random value
+      - key: DEBUG
+        value: "False"
+      - key: ALLOWED_HOSTS
+        value: "minisocial-backend.onrender.com"
+
+      # MySQL — set these to your Aiven or other external host values.
+      - key: DB_NAME
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "3306"
+
+      # CORS — set to the actual Vercel domain after the frontend is deployed.
+      - key: CORS_ALLOWED_ORIGINS
+        value: "https://minisocial.vercel.app"
+
+      # Cloudinary — from your Cloudinary dashboard.
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
