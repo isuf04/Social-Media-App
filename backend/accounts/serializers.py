@@ -1,4 +1,4 @@
-"""Serializers for registration, login and safe user representation."""
+"""Serializers for authentication and user profiles."""
 
 from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
@@ -6,7 +6,14 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from follows.models import Follow
+from posts.models import Post
+
 from .models import User
+from .services import avatar_storage
+
+MAX_AVATAR_BYTES = 5 * 1024 * 1024
+ALLOWED_AVATAR_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 
 class RegisterSerializer(serializers.ModelSerializer):
@@ -49,11 +56,7 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class LoginSerializer(serializers.Serializer):
-    """Verifies credentials with Django's authenticate() and mints JWTs.
-
-    authenticate() runs Django's password hashing comparison, so the stored
-    hash is never compared as plaintext.
-    """
+    """Verifies credentials with Django's authenticate() and mints JWTs."""
 
     username = serializers.CharField()
     password = serializers.CharField(write_only=True, trim_whitespace=False)
@@ -61,7 +64,6 @@ class LoginSerializer(serializers.Serializer):
     def validate(self, attrs):
         user = authenticate(username=attrs["username"], password=attrs["password"])
         if user is None:
-            # Same message whether the username or the password is wrong.
             raise serializers.ValidationError("Invalid username or password.")
         if not user.is_active:
             raise serializers.ValidationError("This account is disabled.")
@@ -72,3 +74,81 @@ class LoginSerializer(serializers.Serializer):
             "access": str(refresh.access_token),
             "refresh": str(refresh),
         }
+
+
+class ProfileSerializer(serializers.ModelSerializer):
+    """Full profile payload for /api/users/me/ and /api/users/{id}/.
+
+    Counts are computed per request from the relationship tables, never
+    stored, so they can never disagree with the actual rows (3NF choice).
+    """
+
+    bio = serializers.CharField(source="profile.bio", read_only=True)
+    avatar_url = serializers.SerializerMethodField()
+    followers_count = serializers.SerializerMethodField()
+    following_count = serializers.SerializerMethodField()
+    posts_count = serializers.SerializerMethodField()
+    is_self = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = (
+            "id",
+            "username",
+            "first_name",
+            "last_name",
+            "bio",
+            "avatar_url",
+            "followers_count",
+            "following_count",
+            "posts_count",
+            "is_self",
+        )
+
+    def get_avatar_url(self, user):
+        return avatar_storage.build_url(user.profile.avatar_public_id)
+
+    def get_followers_count(self, user):
+        return Follow.objects.filter(followed=user).count()
+
+    def get_following_count(self, user):
+        return Follow.objects.filter(follower=user).count()
+
+    def get_posts_count(self, user):
+        return Post.objects.filter(author=user).count()
+
+    def get_is_self(self, user):
+        return user == self.context["request"].user
+
+
+class UserSummarySerializer(serializers.ModelSerializer):
+    """Lightweight user representation for list endpoints."""
+
+    avatar_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = ("id", "username", "avatar_url")
+
+    def get_avatar_url(self, user):
+        return avatar_storage.build_url(user.profile.avatar_public_id)
+
+
+class ProfileUpdateSerializer(serializers.Serializer):
+    """Validated input for PATCH /api/users/me/.
+
+    Only bio and avatar can change through this endpoint; identity fields
+    like username and email deliberately have no update path here.
+    """
+
+    bio = serializers.CharField(required=False, allow_blank=True, max_length=500)
+    avatar = serializers.ImageField(write_only=True, required=False)
+
+    def validate_avatar(self, file):
+        if file.size > MAX_AVATAR_BYTES:
+            raise serializers.ValidationError("Avatar must be 5 MB or smaller.")
+        if file.content_type not in ALLOWED_AVATAR_TYPES:
+            raise serializers.ValidationError(
+                "Avatar must be a JPEG, PNG or WebP image."
+            )
+        return file

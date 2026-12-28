@@ -1,4 +1,4 @@
-"""API views for authentication."""
+"""API views for authentication and user profiles."""
 
 from rest_framework import generics, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -7,7 +7,16 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .serializers import LoginSerializer, RegisterSerializer, UserSerializer
+from .models import User
+from .serializers import (
+    LoginSerializer,
+    ProfileSerializer,
+    ProfileUpdateSerializer,
+    RegisterSerializer,
+    UserSerializer,
+    UserSummarySerializer,
+)
+from .services import avatar_storage
 
 
 class RegisterView(generics.CreateAPIView):
@@ -51,12 +60,7 @@ class LoginView(APIView):
 
 
 class LogoutView(APIView):
-    """POST /api/auth/logout/ — blacklists the given refresh token.
-
-    Access tokens cannot be revoked before expiry (that is their design), so
-    logout works by blacklisting the refresh token, meaning no further tokens
-    can ever be minted for this session.
-    """
+    """POST /api/auth/logout/ — blacklists the given refresh token."""
 
     permission_classes = [IsAuthenticated]
 
@@ -78,10 +82,70 @@ class LogoutView(APIView):
 
 
 class MeView(generics.RetrieveAPIView):
-    """GET /api/auth/me/ — the authenticated user's own details."""
+    """GET /api/auth/me/ — the authenticated user's auth-level details."""
 
     serializer_class = UserSerializer
     permission_classes = [IsAuthenticated]
 
     def get_object(self):
         return self.request.user
+
+
+class UserListView(generics.ListAPIView):
+    """GET /api/users/ — paginated list of all users (search comes later)."""
+
+    serializer_class = UserSummarySerializer
+    permission_classes = [IsAuthenticated]
+    queryset = (
+        User.objects.select_related("profile").order_by("username")
+    )
+
+
+class UserDetailView(generics.RetrieveAPIView):
+    """GET /api/users/{id}/ — one user's full profile with live counts."""
+
+    serializer_class = ProfileSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return User.objects.select_related("profile")
+
+
+class OwnProfileView(generics.RetrieveUpdateAPIView):
+    """GET/PATCH /api/users/me/ — the authenticated user's own profile.
+
+    The object resolved is always request.user, so the only profile any
+    request can modify is the caller's own; there is no ID parameter to
+    attack with, and anonymous requests are rejected by the permission.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get_object(self):
+        return self.request.user
+
+    def get_serializer_class(self):
+        if self.request.method == "PATCH":
+            return ProfileUpdateSerializer
+        return ProfileSerializer
+
+    def retrieve(self, request, *args, **kwargs):
+        serializer = ProfileSerializer(request.user, context={"request": request})
+        return Response(serializer.data)
+
+    def partial_update(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        validated = serializer.validated_data
+
+        profile = request.user.profile
+        if "bio" in validated:
+            profile.bio = validated["bio"]
+        if "avatar" in validated:
+            replaced_avatar_id = profile.avatar_public_id
+            profile.avatar_public_id = avatar_storage.upload(validated["avatar"])
+            avatar_storage.delete(replaced_avatar_id)
+        profile.save()
+
+        response_serializer = ProfileSerializer(request.user, context={"request": request})
+        return Response(response_serializer.data)

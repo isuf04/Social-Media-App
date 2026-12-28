@@ -183,3 +183,140 @@ class TokenLifecycleTests(APITestCase):
         response = self.client.post(LOGOUT_URL, {}, format="json", **auth_headers)
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class ProfileEndpointTests(APITestCase):
+    """Covers GET/PATCH /api/users/me/, GET /api/users/{id}/ and the list."""
+
+    USERS_URL = "/api/users/"
+    ME_URL = "/api/users/me/"
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="yusuf", email="yusuf@example.com", password="StrongPass123!"
+        )
+        self.other_user = User.objects.create_user(
+            username="ayesha", email="ayesha@example.com", password="StrongPass456!"
+        )
+        self.access = str(RefreshToken.for_user(self.user).access_token)
+        self.auth_headers = {"HTTP_AUTHORIZATION": f"Bearer {self.access}"}
+
+    def test_own_profile_returns_bio_and_zero_counts(self):
+        response = self.client.get(self.ME_URL, **self.auth_headers)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["username"], "yusuf")
+        self.assertEqual(response.data["bio"], "")
+        self.assertIsNone(response.data["avatar_url"])
+        self.assertEqual(response.data["followers_count"], 0)
+        self.assertEqual(response.data["following_count"], 0)
+        self.assertEqual(response.data["posts_count"], 0)
+        self.assertTrue(response.data["is_self"])
+        self.assertNotIn("password", response.data)
+
+    def test_bio_update_persists(self):
+        response = self.client.patch(
+            self.ME_URL, {"bio": "Building MiniSocial"}, format="json", **self.auth_headers
+        )
+        self.user.profile.refresh_from_db()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["bio"], "Building MiniSocial")
+        self.assertEqual(self.user.profile.bio, "Building MiniSocial")
+
+    def test_bio_over_500_characters_is_rejected(self):
+        response = self.client.patch(
+            self.ME_URL, {"bio": "x" * 501}, format="json", **self.auth_headers
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("bio", response.data)
+
+    def test_avatar_with_disallowed_content_type_is_rejected(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        import base64
+
+        png_bytes = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4"
+            "nGNgYGAAAAAEAAH2yAAAAAElFTkSuQmCC"
+        )
+        avatar = SimpleUploadedFile(
+            "avatar.png", png_bytes, content_type="text/plain"
+        )
+
+        response = self.client.patch(
+            self.ME_URL, {"avatar": avatar}, format="multipart", **self.auth_headers
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("avatar", response.data)
+
+    def test_profile_update_requires_authentication(self):
+        response = self.client.patch(self.ME_URL, {"bio": "nope"}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_user_list_contains_all_users(self):
+        response = self.client.get(self.USERS_URL, **self.auth_headers)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        usernames = [row["username"] for row in response.data["results"]]
+        self.assertIn("yusuf", usernames)
+        self.assertIn("ayesha", usernames)
+
+    def test_other_user_profile_is_marked_not_self(self):
+        response = self.client.get(
+            f"{self.USERS_URL}{self.other_user.id}/", **self.auth_headers
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["username"], "ayesha")
+        self.assertFalse(response.data["is_self"])
+
+    def test_unknown_user_returns_404(self):
+        response = self.client.get(f"{self.USERS_URL}99999/", **self.auth_headers)
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class ProfileCountsTests(APITestCase):
+    """Counts must come from real follow and post rows, never stored values."""
+
+    ME_URL = "/api/users/me/"
+    USERS_URL = "/api/users/"
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="yusuf", email="yusuf@example.com", password="StrongPass123!"
+        )
+        self.other_user = User.objects.create_user(
+            username="ayesha", email="ayesha@example.com", password="StrongPass456!"
+        )
+        self.access = str(RefreshToken.for_user(self.user).access_token)
+        self.auth_headers = {"HTTP_AUTHORIZATION": f"Bearer {self.access}"}
+
+    def test_follower_and_following_counts_reflect_follow_rows(self):
+        from follows.models import Follow
+
+        Follow.objects.create(follower=self.other_user, followed=self.user)
+
+        own_response = self.client.get(self.ME_URL, **self.auth_headers)
+        other_response = self.client.get(
+            f"{self.USERS_URL}{self.other_user.id}/", **self.auth_headers
+        )
+
+        self.assertEqual(own_response.data["followers_count"], 1)
+        self.assertEqual(own_response.data["following_count"], 0)
+        self.assertEqual(other_response.data["followers_count"], 0)
+        self.assertEqual(other_response.data["following_count"], 1)
+
+    def test_posts_count_reflects_post_rows(self):
+        from posts.models import Post
+
+        Post.objects.create(author=self.user, caption="First post!")
+        Post.objects.create(author=self.other_user, caption="Hello")
+
+        response = self.client.get(self.ME_URL, **self.auth_headers)
+
+        self.assertEqual(response.data["posts_count"], 1)

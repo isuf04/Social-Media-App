@@ -11,6 +11,8 @@ import os
 
 from dotenv import load_dotenv
 
+import cloudinary
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Loads backend/.env into the process environment.
@@ -136,6 +138,15 @@ SIMPLE_JWT = {
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
 }
+
+# Cloudinary credentials for image storage. Empty values keep the API fully
+# runnable for tests; only actual avatar/post uploads require real values.
+cloudinary.config(
+    cloud_name=os.environ.get("CLOUDINARY_CLOUD_NAME", ""),
+    api_key=os.environ.get("CLOUDINARY_API_KEY", ""),
+    api_secret=os.environ.get("CLOUDINARY_API_SECRET", ""),
+    secure=True,
+)
 
 # The Vite dev server origins that are allowed to call this API.
 CORS_ALLOWED_ORIGINS = [

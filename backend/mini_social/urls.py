@@ -8,5 +8,6 @@ from .views import HealthCheckView
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/health/", HealthCheckView.as_view(), name="health-check"),
-    path("api/auth/", include("accounts.urls")),
+    path("api/", include("accounts.urls")),
+    path("api/", include("posts.urls")),
 ]
