@@ -1,39 +1,66 @@
-"""Serializers for the posts app."""
+"""Serializers for the posts app (posts, images, likes, comments)."""
 
 from django.db import transaction
 from rest_framework import serializers
 
+from accounts.serializers import author_summary
 from accounts.services import post_image_storage
 
-from .models import Post, PostImage
+from .models import Comment, Post, PostImage
 
 MAX_POST_IMAGE_BYTES = 5 * 1024 * 1024
 ALLOWED_POST_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
 
 class PostSerializer(serializers.ModelSerializer):
-    """Read representation of a post for lists, feeds and detail views."""
+    """Read representation of a post for lists, feeds and detail views.
+
+    `like_count` and `liked_by_me` read annotated values when the queryset
+    provided them (one query for the whole page) and fall back to per-post
+    queries for freshly created instances that were never annotated.
+    """
 
     author = serializers.SerializerMethodField()
     image_url = serializers.SerializerMethodField()
+    like_count = serializers.SerializerMethodField()
+    liked_by_me = serializers.SerializerMethodField()
 
     class Meta:
         model = Post
-        fields = ("id", "author", "caption", "image_url", "created_at", "updated_at")
+        fields = (
+            "id",
+            "author",
+            "caption",
+            "image_url",
+            "like_count",
+            "liked_by_me",
+            "created_at",
+            "updated_at",
+        )
 
     def get_author(self, post):
-        profile = post.author.profile
-        return {
-            "id": post.author.id,
-            "username": post.author.username,
-            "avatar_url": post_image_storage.build_url(profile.avatar_public_id),
-        }
+        return author_summary(post.author)
 
     def get_image_url(self, post):
         image = post.get_image()
         if image is None:
             return None
         return post_image_storage.build_url(image.public_id)
+
+    def get_like_count(self, post):
+        annotated = getattr(post, "like_count", None)
+        if annotated is not None:
+            return annotated
+        return post.likes.count()
+
+    def get_liked_by_me(self, post):
+        request = self.context.get("request")
+        if request is None or not request.user.is_authenticated:
+            return False
+        annotated = getattr(post, "liked_by_me", None)
+        if annotated is not None:
+            return bool(annotated)
+        return post.likes.filter(user=request.user).exists()
 
 
 class PostWriteSerializer(serializers.ModelSerializer):
@@ -62,7 +89,6 @@ class PostWriteSerializer(serializers.ModelSerializer):
         return file
 
     def validate(self, attrs):
-        # On updates only the fields actually present in the request count.
         incoming_caption = attrs.get("caption", None)
         incoming_image = attrs.get("image", None)
         if self.instance is None:
@@ -110,4 +136,45 @@ class PostWriteSerializer(serializers.ModelSerializer):
         # database stays consistent and the old remote asset is orphaned.
         if replaced_public_id:
             post_image_storage.delete(replaced_public_id)
+        return instance
+
+
+class CommentSerializer(serializers.ModelSerializer):
+    """Read representation of a comment."""
+
+    author = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Comment
+        fields = ("id", "author", "content", "created_at", "updated_at")
+
+    def get_author(self, comment):
+        return author_summary(comment.author)
+
+
+class CommentWriteSerializer(serializers.ModelSerializer):
+    """Validated input for creating and updating comments."""
+
+    content = serializers.CharField(max_length=1000)
+
+    class Meta:
+        model = Comment
+        fields = ("id", "content")
+        read_only_fields = ("id",)
+
+    def validate_content(self, value):
+        if not value.strip():
+            raise serializers.ValidationError("Comment cannot be empty.")
+        return value
+
+    def create(self, validated_data):
+        # Post link comes from the URL, author from the authenticated user;
+        # neither can be injected through the request body.
+        validated_data["post_id"] = self.context["post_id"]
+        validated_data["author"] = self.context["request"].user
+        return Comment.objects.create(**validated_data)
+
+    def update(self, instance, validated_data):
+        instance.content = validated_data.get("content", instance.content)
+        instance.save()
         return instance

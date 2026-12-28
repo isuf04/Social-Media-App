@@ -10,4 +10,5 @@ urlpatterns = [
     path("api/health/", HealthCheckView.as_view(), name="health-check"),
     path("api/", include("accounts.urls")),
     path("api/", include("posts.urls")),
+    path("api/", include("follows.urls")),
 ]

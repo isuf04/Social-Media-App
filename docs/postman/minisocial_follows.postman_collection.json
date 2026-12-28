@@ -1,0 +1,238 @@
+{
+  "info": {
+    "name": "MiniSocial — Follow System",
+    "description": "Postman cases for follow/unfollow/status and follower/following lists. Assumes user id 2 exists (register a second user first, or use any other existing user id).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8000/api" },
+    { "key": "accessToken", "value": "" },
+    { "key": "targetUserId", "value": "2" }
+  ],
+  "item": [
+    {
+      "name": "1. Login — capture token",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/login/", "host": ["{{baseUrl}}"], "path": ["auth", "login", ""] },
+        "body": { "mode": "raw", "raw": "{\n  \"username\": \"yusuf\",\n  \"password\": \"StrongPass123!\"\n}" }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('accessToken', pm.response.json().access);",
+              "pm.collectionVariables.set('selfUserId', pm.response.json().user.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. POST users/{id}/follow — follow",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": { "raw": "{{baseUrl}}/users/{{targetUserId}}/follow/", "host": ["{{baseUrl}}"], "path": ["users", "{{targetUserId}}", "follow", ""] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 201 or 400', () => pm.expect([201, 400]).to.include(pm.response.code));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. POST users/{id}/follow — duplicate rejected",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": { "raw": "{{baseUrl}}/users/{{targetUserId}}/follow/", "host": ["{{baseUrl}}"], "path": ["users", "{{targetUserId}}", "follow", ""] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. POST users/{id}/follow — self-follow rejected",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": { "raw": "{{baseUrl}}/users/{{selfUserId}}/follow/", "host": ["{{baseUrl}}"], "path": ["users", "{{selfUserId}}", "follow", ""] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. GET users/{id}/follow — status",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": { "raw": "{{baseUrl}}/users/{{targetUserId}}/follow/", "host": ["{{baseUrl}}"], "path": ["users", "{{targetUserId}}", "follow", ""] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Reports following state', () => {",
+              "    pm.expect(pm.response.json().is_following).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. GET users/{id}/followers — follower list",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": { "raw": "{{baseUrl}}/users/{{targetUserId}}/followers/", "host": ["{{baseUrl}}"], "path": ["users", "{{targetUserId}}", "followers", ""] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Paginated results present', () => {",
+              "    pm.expect(pm.response.json().results).to.be.an('array');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. GET users/{id}/following — following list",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": { "raw": "{{baseUrl}}/users/{{targetUserId}}/following/", "host": ["{{baseUrl}}"], "path": ["users", "{{targetUserId}}", "following", ""] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Paginated results present', () => {",
+              "    pm.expect(pm.response.json().results).to.be.an('array');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. GET users/{id} — profile shows counts and follow state",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": { "raw": "{{baseUrl}}/users/{{targetUserId}}/", "host": ["{{baseUrl}}"], "path": ["users", "{{targetUserId}}", ""] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Counts and follow flag present', () => {",
+              "    const body = pm.response.json();",
+              "    ['followers_count','following_count','is_following'].forEach((key) => pm.expect(body).to.have.property(key));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "9. DELETE users/{id}/follow — unfollow",
+      "request": {
+        "method": "DELETE",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": { "raw": "{{baseUrl}}/users/{{targetUserId}}/follow/", "host": ["{{baseUrl}}"], "path": ["users", "{{targetUserId}}", "follow", ""] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10. DELETE users/{id}/follow — not following rejected",
+      "request": {
+        "method": "DELETE",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": { "raw": "{{baseUrl}}/users/{{targetUserId}}/follow/", "host": ["{{baseUrl}}"], "path": ["users", "{{targetUserId}}", "follow", ""] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11. GET users/{id}/follow — without token fails",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/users/{{targetUserId}}/follow/", "host": ["{{baseUrl}}"], "path": ["users", "{{targetUserId}}", "follow", ""] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

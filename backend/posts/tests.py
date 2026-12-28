@@ -9,7 +9,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import Post, PostImage
+from .models import Comment, Post, PostImage
 
 User = get_user_model()
 
@@ -203,3 +203,207 @@ class UserPostsEndpointTests(APITestCase):
         response = self.client.get(f"/api/users/{self.user.id}/posts/")
 
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class LikeEndpointTests(APITestCase):
+    """Covers POST/DELETE/GET /api/posts/{id}/like/."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="yusuf", email="yusuf@example.com", password="StrongPass123!"
+        )
+        self.other_user = User.objects.create_user(
+            username="ayesha", email="ayesha@example.com", password="StrongPass456!"
+        )
+        self.post = Post.objects.create(author=self.other_user, caption="Likable")
+        self.access = str(RefreshToken.for_user(self.user).access_token)
+        self.auth_headers = {"HTTP_AUTHORIZATION": f"Bearer {self.access}"}
+        self.like_url = f"{POSTS_URL}{self.post.id}/like/"
+
+    def test_like_and_duplicate_like(self):
+        first = self.client.post(self.like_url, **self.auth_headers)
+        duplicate = self.client.post(self.like_url, **self.auth_headers)
+
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(first.data["like_count"], 1)
+        self.assertEqual(duplicate.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_unlike_and_unlike_again(self):
+        self.client.post(self.like_url, **self.auth_headers)
+
+        removed = self.client.delete(self.like_url, **self.auth_headers)
+        missing = self.client.delete(self.like_url, **self.auth_headers)
+
+        self.assertEqual(removed.status_code, status.HTTP_200_OK)
+        self.assertEqual(removed.data["like_count"], 0)
+        self.assertEqual(missing.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_like_status_endpoint(self):
+        absent = self.client.get(self.like_url, **self.auth_headers)
+        self.client.post(self.like_url, **self.auth_headers)
+        present = self.client.get(self.like_url, **self.auth_headers)
+
+        self.assertEqual(absent.status_code, status.HTTP_200_OK)
+        self.assertFalse(absent.data["liked_by_me"])
+        self.assertTrue(present.data["liked_by_me"])
+
+    def test_post_payload_reports_like_state(self):
+        detail_url = f"{POSTS_URL}{self.post.id}/"
+
+        before = self.client.get(detail_url, **self.auth_headers)
+        self.client.post(self.like_url, **self.auth_headers)
+        after = self.client.get(detail_url, **self.auth_headers)
+
+        self.assertEqual(before.data["like_count"], 0)
+        self.assertFalse(before.data["liked_by_me"])
+        self.assertEqual(after.data["like_count"], 1)
+        self.assertTrue(after.data["liked_by_me"])
+
+    def test_like_unknown_post_returns_404(self):
+        response = self.client.post(f"{POSTS_URL}99999/like/", **self.auth_headers)
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class CommentEndpointTests(APITestCase):
+    """Covers comment create/list/update/delete and their permissions."""
+
+    def setUp(self):
+        self.post_owner = User.objects.create_user(
+            username="yusuf", email="yusuf@example.com", password="StrongPass123!"
+        )
+        self.commenter = User.objects.create_user(
+            username="ayesha", email="ayesha@example.com", password="StrongPass456!"
+        )
+        self.third_user = User.objects.create_user(
+            username="zainab", email="zainab@example.com", password="StrongPass789!"
+        )
+        self.post = Post.objects.create(author=self.post_owner, caption="Talk here")
+
+        self.commenter_access = str(
+            RefreshToken.for_user(self.commenter).access_token
+        )
+        self.commenter_headers = {
+            "HTTP_AUTHORIZATION": f"Bearer {self.commenter_access}"
+        }
+        self.post_owner_access = str(
+            RefreshToken.for_user(self.post_owner).access_token
+        )
+        self.post_owner_headers = {
+            "HTTP_AUTHORIZATION": f"Bearer {self.post_owner_access}"
+        }
+        self.third_access = str(RefreshToken.for_user(self.third_user).access_token)
+        self.third_headers = {"HTTP_AUTHORIZATION": f"Bearer {self.third_access}"}
+
+        self.comments_url = f"{POSTS_URL}{self.post.id}/comments/"
+
+    def test_create_and_list_comments(self):
+        created = self.client.post(
+            self.comments_url,
+            {"content": "Nice post!"},
+            format="json",
+            **self.commenter_headers,
+        )
+        listed = self.client.get(self.comments_url, **self.commenter_headers)
+
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(created.data["content"], "Nice post!")
+        self.assertEqual(created.data["author"]["username"], "ayesha")
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(listed.data["results"]), 1)
+        self.assertEqual(listed.data["results"][0]["content"], "Nice post!")
+
+    def test_comment_of_other_post_is_not_listed(self):
+        other_post = Post.objects.create(author=self.post_owner, caption="Other")
+        self.client.post(
+            self.comments_url, {"content": "Hi"}, format="json", **self.commenter_headers
+        )
+
+        response = self.client.get(
+            f"{POSTS_URL}{other_post.id}/comments/", **self.commenter_headers
+        )
+
+        self.assertEqual(response.data["results"], [])
+
+    def test_empty_comment_is_rejected(self):
+        response = self.client.post(
+            self.comments_url, {"content": "   "}, format="json", **self.commenter_headers
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("content", response.data)
+
+    def test_author_can_edit_comment(self):
+        comment = Comment.objects.create(
+            post=self.post, author=self.commenter, content="Before"
+        )
+
+        response = self.client.patch(
+            f"/api/comments/{comment.id}/",
+            {"content": "After"},
+            format="json",
+            **self.commenter_headers,
+        )
+        comment.refresh_from_db()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(comment.content, "After")
+
+    def test_post_owner_cannot_edit_foreign_comment(self):
+        comment = Comment.objects.create(
+            post=self.post, author=self.commenter, content="Not mine to edit"
+        )
+
+        response = self.client.patch(
+            f"/api/comments/{comment.id}/",
+            {"content": "Hacked"},
+            format="json",
+            **self.post_owner_headers,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_comment_author_can_delete_own_comment(self):
+        comment = Comment.objects.create(
+            post=self.post, author=self.commenter, content="Bye"
+        )
+
+        response = self.client.delete(
+            f"/api/comments/{comment.id}/", **self.commenter_headers
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Comment.objects.filter(pk=comment.pk).exists())
+
+    def test_post_owner_can_delete_comment_for_moderation(self):
+        comment = Comment.objects.create(
+            post=self.post, author=self.commenter, content="Spam"
+        )
+
+        response = self.client.delete(
+            f"/api/comments/{comment.id}/", **self.post_owner_headers
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Comment.objects.filter(pk=comment.pk).exists())
+
+    def test_unrelated_user_cannot_delete_comment(self):
+        comment = Comment.objects.create(
+            post=self.post, author=self.commenter, content="Leave it"
+        )
+
+        response = self.client.delete(
+            f"/api/comments/{comment.id}/", **self.third_headers
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(Comment.objects.filter(pk=comment.pk).exists())
+
+    def test_comment_endpoints_require_authentication(self):
+        post_attempt = self.client.post(
+            self.comments_url, {"content": "anon"}, format="json"
+        )
+        list_attempt = self.client.get(self.comments_url)
+
+        self.assertEqual(post_attempt.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(list_attempt.status_code, status.HTTP_401_UNAUTHORIZED)

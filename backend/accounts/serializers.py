@@ -76,6 +76,16 @@ class LoginSerializer(serializers.Serializer):
         }
 
 
+def author_summary(user):
+    """One place that builds the author block reused by post and comment
+    serializers, so avatar/username rendering logic is never duplicated."""
+    return {
+        "id": user.id,
+        "username": user.username,
+        "avatar_url": avatar_storage.build_url(user.profile.avatar_public_id),
+    }
+
+
 class ProfileSerializer(serializers.ModelSerializer):
     """Full profile payload for /api/users/me/ and /api/users/{id}/.
 
@@ -89,6 +99,7 @@ class ProfileSerializer(serializers.ModelSerializer):
     following_count = serializers.SerializerMethodField()
     posts_count = serializers.SerializerMethodField()
     is_self = serializers.SerializerMethodField()
+    is_following = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -103,6 +114,7 @@ class ProfileSerializer(serializers.ModelSerializer):
             "following_count",
             "posts_count",
             "is_self",
+            "is_following",
         )
 
     def get_avatar_url(self, user):
@@ -119,6 +131,10 @@ class ProfileSerializer(serializers.ModelSerializer):
 
     def get_is_self(self, user):
         return user == self.context["request"].user
+
+    def get_is_following(self, user):
+        request_user = self.context["request"].user
+        return Follow.objects.filter(follower=request_user, followed=user).exists()
 
 
 class UserSummarySerializer(serializers.ModelSerializer):

@@ -17,3 +17,21 @@ class IsOwnerOrReadOnly(permissions.BasePermission):
         if request.method in permissions.SAFE_METHODS:
             return True
         return getattr(obj, self.owner_field) == request.user
+
+
+class IsCommentAuthorOrPostOwner(permissions.BasePermission):
+    """Comment-specific write rules.
+
+    Editing a comment is reserved for its author. Deleting allows either the
+    comment's author or the owner of the post the comment lives on, which is
+    the approved moderation rule.
+    """
+
+    message = "Only the comment author or the post owner can manage this comment."
+
+    def has_object_permission(self, request, view, obj):
+        if request.method in permissions.SAFE_METHODS:
+            return True
+        if request.method == "PATCH":
+            return obj.author == request.user
+        return obj.author == request.user or obj.post.author == request.user
