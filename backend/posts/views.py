@@ -136,8 +136,8 @@ class PostLikeView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    def _post(self, kwargs):
-        return get_object_or_404(Post, pk=kwargs["pk"])
+    def get_post(self):
+        return get_object_or_404(Post, pk=self.kwargs["pk"])
 
     def _payload(self, post, detail):
         return {
@@ -146,12 +146,12 @@ class PostLikeView(APIView):
         }
 
     def get(self, request, pk):
-        post = self._post(kwargs={"pk": pk})
+        post = self.get_post()
         liked = PostLike.objects.filter(post=post, user=request.user).exists()
         return Response({"liked_by_me": liked})
 
     def post(self, request, pk):
-        post = self._post(kwargs={"pk": pk})
+        post = self.get_post()
         try:
             PostLike.objects.create(post=post, user=request.user)
         except IntegrityError:
@@ -165,7 +165,7 @@ class PostLikeView(APIView):
         )
 
     def delete(self, request, pk):
-        post = self._post(kwargs={"pk": pk})
+        post = self.get_post()
         deleted_count, _ = PostLike.objects.filter(
             post=post, user=request.user
         ).delete()

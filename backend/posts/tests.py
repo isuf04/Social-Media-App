@@ -9,7 +9,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import Comment, Post, PostImage
+from .models import Comment, Post, PostImage, PostLike
 
 User = get_user_model()
 
@@ -479,3 +479,149 @@ class FeedEndpointTests(APITestCase):
         response = self.client.get(self.FEED_URL)
 
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class DatabaseIntegrityTests(APITestCase):
+    """Proves the schema-level rules the API relies on.
+
+    These tests insert rows directly through the ORM, bypassing view-level
+    validation on purpose: the unique and check constraints, foreign keys,
+    and cascades must hold no matter which code path writes to the database.
+    """
+
+    def setUp(self):
+        self.author = User.objects.create_user(
+            username="yusuf", email="yusuf@example.com", password="StrongPass123!"
+        )
+        self.reader = User.objects.create_user(
+            username="ayesha", email="ayesha@example.com", password="StrongPass456!"
+        )
+        self.post = Post.objects.create(author=self.author, caption="Target")
+
+    def test_duplicate_like_row_is_blocked_by_unique_constraint(self):
+        PostLike.objects.create(post=self.post, user=self.reader)
+
+        from django.db import IntegrityError, transaction
+
+        with transaction.atomic():
+            with self.assertRaises(IntegrityError):
+                PostLike.objects.create(post=self.post, user=self.reader)
+
+    def test_like_requires_existing_user_and_post(self):
+        from django.db import IntegrityError, transaction
+
+        with transaction.atomic():
+            with self.assertRaises(IntegrityError):
+                PostLike.objects.create(post_id=self.post.id, user_id=999999)
+
+    def test_duplicate_notification_is_blocked_by_unique_constraint(self):
+        from notifications.models import Notification
+
+        first = Notification.objects.create(
+            recipient=self.author, actor=self.reader, verb="like", post=self.post
+        )
+        self.assertIsNotNone(first)
+
+        from django.db import IntegrityError, transaction
+
+        with transaction.atomic():
+            with self.assertRaises(IntegrityError):
+                Notification.objects.create(
+                    recipient=self.author,
+                    actor=self.reader,
+                    verb="like",
+                    post=self.post,
+                )
+
+    def test_deleting_user_cascades_every_dependent_row(self):
+        from follows.models import Follow
+        from notifications.models import Notification
+        from posts.models import PostImage
+
+        PostImage.objects.create(post=self.post, public_id="minisocial/posts/x")
+        PostLike.objects.create(post=self.post, user=self.reader)
+        Comment.objects.create(
+            post=self.post, author=self.reader, content="Cascade me"
+        )
+        Follow.objects.create(follower=self.reader, followed=self.author)
+        Notification.objects.create(
+            recipient=self.author, actor=self.reader, verb="follow"
+        )
+
+        self.author.delete()
+
+        self.assertEqual(Post.objects.count(), 0)
+        self.assertEqual(PostImage.objects.count(), 0)
+        self.assertEqual(PostLike.objects.count(), 0)
+        self.assertEqual(Comment.objects.count(), 0)
+        self.assertEqual(Follow.objects.count(), 0)
+        self.assertEqual(Notification.objects.count(), 0)
+
+    def test_deleting_post_cascades_engagement_rows(self):
+        from notifications.models import Notification
+        from posts.models import PostImage
+
+        PostImage.objects.create(post=self.post, public_id="minisocial/posts/y")
+        PostLike.objects.create(post=self.post, user=self.reader)
+        Comment.objects.create(
+            post=self.post, author=self.reader, content="Cascade me too"
+        )
+        Notification.objects.create(
+            recipient=self.author, actor=self.reader, verb="like", post=self.post
+        )
+
+        self.post.delete()
+
+        self.assertEqual(PostImage.objects.count(), 0)
+        self.assertEqual(PostLike.objects.count(), 0)
+        self.assertEqual(Comment.objects.count(), 0)
+        self.assertEqual(Notification.objects.count(), 0)
+
+
+class FeedQueryBudgetTests(APITestCase):
+    """Guards against N+1 queries on the feed endpoint.
+
+    A feed page must stay within a small fixed query budget no matter how
+    many posts, likes or comments it renders; per-post queries would blow
+    this budget immediately and fail the test.
+    """
+
+    FEED_URL = "/api/feed/"
+
+    def setUp(self):
+        from django.test.utils import CaptureQueriesContext  # noqa: F401
+
+        self.viewer = User.objects.create_user(
+            username="yusuf", email="yusuf@example.com", password="StrongPass123!"
+        )
+        authors = []
+        for index in range(3):
+            author = User.objects.create_user(
+                username=f"author{index}",
+                email=f"author{index}@example.com",
+                password="StrongPass456!",
+            )
+            authors.append(author)
+            Post.objects.create(author=author, caption=f"Post {index}")
+        self.access = str(RefreshToken.for_user(self.viewer).access_token)
+        self.auth_headers = {"HTTP_AUTHORIZATION": f"Bearer {self.access}"}
+        # The feed only shows followed authors plus the viewer's own posts,
+        # so the viewer must follow someone for the page to have content.
+        from follows.models import Follow
+
+        for author in authors:
+            Follow.objects.create(follower=self.viewer, followed=author)
+
+    def test_feed_page_stays_within_query_budget(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as context:
+            response = self.client.get(self.FEED_URL, **self.auth_headers)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data["results"]), 3)
+        # Budget: authenticate user (1), followed ids (1), feed page with
+        # annotations and joined author/profile/image (1-2). Anything close
+        # to the page size signals per-post queries creeping back in.
+        self.assertLessEqual(len(context.captured_queries), 6)

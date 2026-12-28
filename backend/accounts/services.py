@@ -54,10 +54,17 @@ class CloudinaryImageStorage:
 
     @staticmethod
     def build_url(public_id):
-        """Derives the display URL, or None when there is no image."""
+        """Derives the display URL, or None when there is no image.
+
+        `fetch_format`/`quality` ask Cloudinary to deliver an auto-negotiated
+        format and compression for the requesting browser, which keeps avatar
+        and post images light without storing multiple variants.
+        """
         if not public_id:
             return None
-        return CloudinaryImage(public_id).build_url()
+        return CloudinaryImage(public_id).build_url(
+            fetch_format="auto", quality="auto"
+        )
 
 
 def has_allowed_image_signature(uploaded_file):

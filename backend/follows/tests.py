@@ -122,3 +122,42 @@ class FollowEndpointTests(APITestCase):
         self.assertEqual(follow_attempt.status_code, status.HTTP_401_UNAUTHORIZED)
         self.assertEqual(status_attempt.status_code, status.HTTP_401_UNAUTHORIZED)
         self.assertEqual(list_attempt.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class FollowDatabaseIntegrityTests(APITestCase):
+    """Schema-level follow rules, tested straight through the ORM."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="yusuf", email="yusuf@example.com", password="StrongPass123!"
+        )
+        self.other_user = User.objects.create_user(
+            username="ayesha", email="ayesha@example.com", password="StrongPass456!"
+        )
+
+    def test_duplicate_follow_row_is_blocked_by_unique_constraint(self):
+        from django.db import IntegrityError, transaction
+
+        Follow.objects.create(follower=self.user, followed=self.other_user)
+
+        with transaction.atomic():
+            with self.assertRaises(IntegrityError):
+                Follow.objects.create(
+                    follower=self.user, followed=self.other_user
+                )
+
+    def test_self_follow_row_is_blocked_by_check_constraint(self):
+        from django.db import IntegrityError, transaction
+
+        with transaction.atomic():
+            with self.assertRaises(IntegrityError):
+                Follow.objects.create(follower=self.user, followed=self.user)
+
+    def test_follow_requires_existing_users(self):
+        from django.db import IntegrityError, transaction
+
+        with transaction.atomic():
+            with self.assertRaises(IntegrityError):
+                Follow.objects.create(
+                    follower_id=self.user.id, followed_id=999999
+                )

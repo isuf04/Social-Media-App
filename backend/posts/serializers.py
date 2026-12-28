@@ -4,11 +4,8 @@ from django.db import transaction
 from rest_framework import serializers
 
 from accounts.serializers import author_summary
-from accounts.services import (
-    ImageUploadError,
-    has_allowed_image_signature,
-    post_image_storage,
-)
+from accounts.services import ImageUploadError, post_image_storage
+from accounts.validators import validate_image_upload
 
 from .models import Comment, Post, PostImage
 
@@ -87,16 +84,9 @@ class PostWriteSerializer(serializers.ModelSerializer):
         read_only_fields = ("id",)
 
     def validate_image(self, file):
-        if file.size > MAX_POST_IMAGE_BYTES:
-            raise serializers.ValidationError("Image must be 5 MB or smaller.")
-        if (
-            file.content_type not in ALLOWED_POST_IMAGE_TYPES
-            or not has_allowed_image_signature(file)
-        ):
-            raise serializers.ValidationError(
-                "Image must be a JPEG, PNG or WebP file."
-            )
-        return file
+        return validate_image_upload(
+            file, MAX_POST_IMAGE_BYTES, ALLOWED_POST_IMAGE_TYPES, "Image"
+        )
 
     def validate(self, attrs):
         incoming_caption = attrs.get("caption", None)

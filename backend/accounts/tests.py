@@ -365,3 +365,33 @@ class UserSearchTests(APITestCase):
         response = self.client.get(self.SEARCH_URL, {"q": "yus"})
 
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class PayloadPrivacyTests(APITestCase):
+    """User-listing endpoints must never expose emails or password hashes."""
+
+    def setUp(self):
+        User.objects.create_user(
+            username="yusuf", email="yusuf@example.com", password="StrongPass123!"
+        )
+        self.viewer = User.objects.create_user(
+            username="ayesha", email="ayesha@example.com", password="StrongPass456!"
+        )
+        self.access = str(RefreshToken.for_user(self.viewer).access_token)
+        self.auth_headers = {"HTTP_AUTHORIZATION": f"Bearer {self.access}"}
+
+    def test_search_results_only_expose_public_fields(self):
+        response = self.client.get(
+            "/api/users/search/?q=yus", **self.auth_headers
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        for row in response.data["results"]:
+            self.assertEqual(sorted(row.keys()), ["avatar_url", "id", "username"])
+
+    def test_user_list_only_exposes_public_fields(self):
+        response = self.client.get("/api/users/", **self.auth_headers)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        for row in response.data["results"]:
+            self.assertEqual(sorted(row.keys()), ["avatar_url", "id", "username"])
