@@ -1,4 +1,4 @@
-"""API views for authentication and user profiles."""
+"""API views for authentication, user profiles and user search."""
 
 from rest_framework import generics, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -17,6 +17,14 @@ from .serializers import (
     UserSummarySerializer,
 )
 from .services import avatar_storage
+
+
+def user_list_queryset(search_term=None):
+    """Shared user-list query for both the list and the search endpoints."""
+    queryset = User.objects.select_related("profile").order_by("username")
+    if search_term:
+        queryset = queryset.filter(username__icontains=search_term)
+    return queryset
 
 
 class RegisterView(generics.CreateAPIView):
@@ -92,13 +100,28 @@ class MeView(generics.RetrieveAPIView):
 
 
 class UserListView(generics.ListAPIView):
-    """GET /api/users/ — paginated list of all users (search comes later)."""
+    """GET /api/users/ — paginated list of all users."""
 
     serializer_class = UserSummarySerializer
     permission_classes = [IsAuthenticated]
-    queryset = (
-        User.objects.select_related("profile").order_by("username")
-    )
+
+    def get_queryset(self):
+        return user_list_queryset()
+
+
+class UserSearchView(generics.ListAPIView):
+    """GET /api/users/search/?q=term — username search, case-insensitive.
+
+    An absent or empty `q` behaves like the full list, which keeps the
+    endpoint useful for "type-to-filter" client behavior.
+    """
+
+    serializer_class = UserSummarySerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        term = self.request.query_params.get("q", "").strip()
+        return user_list_queryset(search_term=term)
 
 
 class UserDetailView(generics.RetrieveAPIView):
@@ -112,12 +135,7 @@ class UserDetailView(generics.RetrieveAPIView):
 
 
 class OwnProfileView(generics.RetrieveUpdateAPIView):
-    """GET/PATCH /api/users/me/ — the authenticated user's own profile.
-
-    The object resolved is always request.user, so the only profile any
-    request can modify is the caller's own; there is no ID parameter to
-    attack with, and anonymous requests are rejected by the permission.
-    """
+    """GET/PATCH /api/users/me/ — the authenticated user's own profile."""
 
     permission_classes = [IsAuthenticated]
 

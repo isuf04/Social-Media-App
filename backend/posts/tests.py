@@ -407,3 +407,75 @@ class CommentEndpointTests(APITestCase):
 
         self.assertEqual(post_attempt.status_code, status.HTTP_401_UNAUTHORIZED)
         self.assertEqual(list_attempt.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class FeedEndpointTests(APITestCase):
+    """Covers GET /api/feed/ — followed authors plus the viewer's own posts."""
+
+    FEED_URL = "/api/feed/"
+
+    def setUp(self):
+        self.viewer = User.objects.create_user(
+            username="yusuf", email="yusuf@example.com", password="StrongPass123!"
+        )
+        self.followed = User.objects.create_user(
+            username="ayesha", email="ayesha@example.com", password="StrongPass456!"
+        )
+        self.unfollowed = User.objects.create_user(
+            username="zainab", email="zainab@example.com", password="StrongPass789!"
+        )
+        from follows.models import Follow
+
+        Follow.objects.create(follower=self.viewer, followed=self.followed)
+        self.access = str(RefreshToken.for_user(self.viewer).access_token)
+        self.auth_headers = {"HTTP_AUTHORIZATION": f"Bearer {self.access}"}
+
+    def test_feed_contains_own_and_followed_posts_only(self):
+        Post.objects.create(author=self.viewer, caption="mine")
+        Post.objects.create(author=self.followed, caption="followed")
+        Post.objects.create(author=self.unfollowed, caption="excluded")
+
+        response = self.client.get(self.FEED_URL, **self.auth_headers)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        captions = [row["caption"] for row in response.data["results"]]
+        self.assertEqual(sorted(captions), ["followed", "mine"])
+
+    def test_feed_includes_own_posts_even_without_follows(self):
+        viewer = self.unfollowed  # fresh user with no follow rows
+        Post.objects.create(author=viewer, caption="lonely")
+
+        access = str(RefreshToken.for_user(viewer).access_token)
+        headers = {"HTTP_AUTHORIZATION": f"Bearer {access}"}
+        response = self.client.get(self.FEED_URL, **headers)
+
+        captions = [row["caption"] for row in response.data["results"]]
+        self.assertEqual(captions, ["lonely"])
+
+    def test_feed_sorts_newest_first(self):
+        Post.objects.create(author=self.followed, caption="older")
+        Post.objects.create(author=self.viewer, caption="newer")
+
+        response = self.client.get(self.FEED_URL, **self.auth_headers)
+
+        captions = [row["caption"] for row in response.data["results"]]
+        self.assertEqual(captions[0], "newer")
+
+    def test_feed_payload_carries_engagement_fields(self):
+        post = Post.objects.create(author=self.followed, caption="engage")
+        Comment.objects.create(
+            post=post, author=self.viewer, content="hello"
+        )
+
+        response = self.client.get(self.FEED_URL, **self.auth_headers)
+
+        row = response.data["results"][0]
+        self.assertEqual(row["like_count"], 0)
+        self.assertEqual(row["comments_count"], 1)
+        self.assertFalse(row["liked_by_me"])
+        self.assertEqual(row["author"]["username"], "ayesha")
+
+    def test_feed_requires_authentication(self):
+        response = self.client.get(self.FEED_URL)
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)

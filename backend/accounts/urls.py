@@ -11,6 +11,7 @@ from .views import (
     RegisterView,
     UserDetailView,
     UserListView,
+    UserSearchView,
 )
 
 urlpatterns = [
@@ -20,9 +21,10 @@ urlpatterns = [
     path("auth/logout/", LogoutView.as_view(), name="logout"),
     path("auth/token/refresh/", TokenRefreshView.as_view(), name="token-refresh"),
     path("auth/me/", MeView.as_view(), name="me"),
-    # Profiles — "me/" must be declared before the "<pk>/" route so the
-    # literal segment is not captured as a numeric primary key.
+    # Profiles — "me/" and "search/" must be declared before the "<pk>/"
+    # route so literal segments are never captured as a numeric primary key.
     path("users/", UserListView.as_view(), name="user-list"),
     path("users/me/", OwnProfileView.as_view(), name="own-profile"),
+    path("users/search/", UserSearchView.as_view(), name="user-search"),
     path("users/<int:pk>/", UserDetailView.as_view(), name="user-detail"),
 ]

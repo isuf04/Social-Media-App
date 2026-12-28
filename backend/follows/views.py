@@ -8,6 +8,7 @@ from rest_framework.views import APIView
 
 from accounts.models import User
 from accounts.serializers import UserSummarySerializer
+from notifications.services import NotificationService
 
 from .models import Follow
 
@@ -48,6 +49,7 @@ class FollowToggleView(APIView):
                 {"detail": "You already follow this user."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        NotificationService.notify(target, request.user, "follow")
         return Response(
             {
                 "detail": "User followed.",
@@ -66,6 +68,7 @@ class FollowToggleView(APIView):
                 {"detail": "You do not follow this user."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        NotificationService.remove(actor=request.user, verb="follow", recipient=target)
         return Response(
             {
                 "detail": "User unfollowed.",

@@ -15,14 +15,15 @@ ALLOWED_POST_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 class PostSerializer(serializers.ModelSerializer):
     """Read representation of a post for lists, feeds and detail views.
 
-    `like_count` and `liked_by_me` read annotated values when the queryset
-    provided them (one query for the whole page) and fall back to per-post
-    queries for freshly created instances that were never annotated.
+    `like_count`, `comments_count` and `liked_by_me` read annotated values
+    when the queryset provided them (one query for the whole page) and fall
+    back to per-post queries for freshly created instances.
     """
 
     author = serializers.SerializerMethodField()
     image_url = serializers.SerializerMethodField()
     like_count = serializers.SerializerMethodField()
+    comments_count = serializers.SerializerMethodField()
     liked_by_me = serializers.SerializerMethodField()
 
     class Meta:
@@ -33,6 +34,7 @@ class PostSerializer(serializers.ModelSerializer):
             "caption",
             "image_url",
             "like_count",
+            "comments_count",
             "liked_by_me",
             "created_at",
             "updated_at",
@@ -53,6 +55,12 @@ class PostSerializer(serializers.ModelSerializer):
             return annotated
         return post.likes.count()
 
+    def get_comments_count(self, post):
+        annotated = getattr(post, "comments_count", None)
+        if annotated is not None:
+            return annotated
+        return post.comments.count()
+
     def get_liked_by_me(self, post):
         request = self.context.get("request")
         if request is None or not request.user.is_authenticated:
@@ -64,12 +72,7 @@ class PostSerializer(serializers.ModelSerializer):
 
 
 class PostWriteSerializer(serializers.ModelSerializer):
-    """Validated input for creating and updating posts.
-
-    A post must carry at least a caption or an image (approved business
-    rule), so both fields are individually optional but jointly required.
-    The image file is write-only; only its Cloudinary reference is persisted.
-    """
+    """Validated input for creating and updating posts."""
 
     caption = serializers.CharField(required=False, allow_blank=True)
     image = serializers.ImageField(write_only=True, required=False)
@@ -107,8 +110,6 @@ class PostWriteSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         uploaded_file = validated_data.pop("image", None)
-        # The author always comes from the authenticated request, never from
-        # client-supplied data, so a post can never be created for someone else.
         validated_data["author"] = self.context["request"].user
 
         with transaction.atomic():
@@ -132,8 +133,6 @@ class PostWriteSerializer(serializers.ModelSerializer):
                     existing.delete()
                 public_id = post_image_storage.upload(uploaded_file)
                 PostImage.objects.create(post=instance, public_id=public_id)
-        # Remote asset cleanup happens after commit; if it ever fails the
-        # database stays consistent and the old remote asset is orphaned.
         if replaced_public_id:
             post_image_storage.delete(replaced_public_id)
         return instance
@@ -168,8 +167,6 @@ class CommentWriteSerializer(serializers.ModelSerializer):
         return value
 
     def create(self, validated_data):
-        # Post link comes from the URL, author from the authenticated user;
-        # neither can be injected through the request body.
         validated_data["post_id"] = self.context["post_id"]
         validated_data["author"] = self.context["request"].user
         return Comment.objects.create(**validated_data)

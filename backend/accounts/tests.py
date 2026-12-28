@@ -319,3 +319,49 @@ class ProfileCountsTests(APITestCase):
         response = self.client.get(self.ME_URL, **self.auth_headers)
 
         self.assertEqual(response.data["posts_count"], 1)
+
+
+class UserSearchTests(APITestCase):
+    """Covers GET /api/users/search/?q=term."""
+
+    SEARCH_URL = "/api/users/search/"
+
+    def setUp(self):
+        User.objects.create_user(
+            username="yusuf", email="yusuf@example.com", password="StrongPass123!"
+        )
+        User.objects.create_user(
+            username="yusufali", email="yusufali@example.com", password="StrongPass456!"
+        )
+        User.objects.create_user(
+            username="ayesha", email="ayesha@example.com", password="StrongPass789!"
+        )
+        self.user = User.objects.get(username="ayesha")
+        self.access = str(RefreshToken.for_user(self.user).access_token)
+        self.auth_headers = {"HTTP_AUTHORIZATION": f"Bearer {self.access}"}
+
+    def test_search_matches_partial_usernames_case_insensitively(self):
+        response = self.client.get(
+            self.SEARCH_URL, {"q": "YUS"}, **self.auth_headers
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        usernames = sorted(row["username"] for row in response.data["results"])
+        self.assertEqual(usernames, ["yusuf", "yusufali"])
+
+    def test_search_without_query_returns_all_users(self):
+        response = self.client.get(self.SEARCH_URL, **self.auth_headers)
+
+        usernames = sorted(row["username"] for row in response.data["results"])
+        self.assertEqual(usernames, ["ayesha", "yusuf", "yusufali"])
+
+    def test_search_without_match_returns_empty_results(self):
+        response = self.client.get(self.SEARCH_URL, {"q": "zzz"}, **self.auth_headers)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["results"], [])
+
+    def test_search_requires_authentication(self):
+        response = self.client.get(self.SEARCH_URL, {"q": "yus"})
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)

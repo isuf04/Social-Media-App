@@ -1,4 +1,4 @@
-"""API views for the posts app (posts, images, likes, comments)."""
+"""API views for the posts app (posts, images, likes, comments, feed)."""
 
 from django.db import IntegrityError
 from django.db.models import Count, Q
@@ -10,6 +10,8 @@ from rest_framework.views import APIView
 
 from accounts.permissions import IsCommentAuthorOrPostOwner, IsOwnerOrReadOnly
 from accounts.services import post_image_storage
+from follows.models import Follow
+from notifications.services import NotificationService
 
 from .models import Comment, Post, PostLike
 from .serializers import (
@@ -21,9 +23,10 @@ from .serializers import (
 
 
 def annotate_post_queryset(queryset, user):
-    """Adds page-wide like counts and viewer-liked flags in the same query."""
+    """Adds page-wide engagement counts and viewer-liked flags in one query."""
     return queryset.annotate(
         like_count=Count("likes", distinct=True),
+        comments_count=Count("comments", distinct=True),
         liked_by_me=Count("likes", filter=Q(likes__user=user), distinct=True),
     )
 
@@ -82,9 +85,8 @@ class PostDetailView(generics.RetrieveUpdateDestroyAPIView):
     def perform_destroy(self, instance):
         image = instance.get_image()
         image_public_id = image.public_id if image is not None else None
-        # Deleting the post cascades to its image row, likes and comments.
+        # Cascades remove image/like/comment rows and their notifications.
         instance.delete()
-        # Best-effort remote cleanup after the database change is committed.
         post_image_storage.delete(image_public_id)
 
 
@@ -103,13 +105,34 @@ class UserPostsView(generics.ListAPIView):
         )
 
 
-class PostLikeView(APIView):
-    """POST/DELETE/GET /api/posts/{id}/like/ — like, unlike, and status.
+class FeedView(generics.ListAPIView):
+    """GET /api/feed/ — posts from followed users plus the viewer's own.
 
-    Duplicate likes are impossible at the storage layer thanks to the
-    uq_likes_user_post unique constraint; this view converts the database
-    error into a clean 400 response instead of a server error.
+    Followed ids are resolved with one small query first, then a single
+    filtered join query builds the page, so the whole feed costs two queries
+    regardless of page size.
     """
+
+    serializer_class = PostSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        user = self.request.user
+        followed_ids = Follow.objects.filter(follower=user).values_list(
+            "followed_id", flat=True
+        )
+        return annotate_post_queryset(
+            Post.objects.filter(
+                Q(author_id__in=followed_ids) | Q(author=user)
+            )
+            .select_related("author", "author__profile", "image")
+            .order_by("-created_at"),
+            user,
+        )
+
+
+class PostLikeView(APIView):
+    """POST/DELETE/GET /api/posts/{id}/like/ — like, unlike, and status."""
 
     permission_classes = [IsAuthenticated]
 
@@ -136,6 +159,7 @@ class PostLikeView(APIView):
                 {"detail": "You have already liked this post."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        NotificationService.notify(post.author, request.user, "like", post=post)
         return Response(
             self._payload(post, "Post liked."), status=status.HTTP_201_CREATED
         )
@@ -150,6 +174,9 @@ class PostLikeView(APIView):
                 {"detail": "You have not liked this post yet."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        NotificationService.remove(
+            actor=request.user, verb="like", recipient=post.author, post=post
+        )
         return Response(self._payload(post, "Post unliked."))
 
 
@@ -179,6 +206,9 @@ class CommentListCreateView(generics.ListCreateAPIView):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         comment = serializer.save()
+        NotificationService.notify(
+            comment.post.author, request.user, "comment", post=comment.post
+        )
         return Response(
             CommentSerializer(comment, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
@@ -197,3 +227,14 @@ class CommentDetailView(generics.RetrieveUpdateDestroyAPIView):
         if self.request.method == "PATCH":
             return CommentWriteSerializer
         return CommentSerializer
+
+    def perform_destroy(self, instance):
+        # Remove the notification tied to this actor/post pair before the
+        # cascade removes the comment itself.
+        NotificationService.remove(
+            actor=instance.author,
+            verb="comment",
+            recipient=instance.post.author,
+            post=instance.post,
+        )
+        instance.delete()
