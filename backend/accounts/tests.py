@@ -234,15 +234,14 @@ class ProfileEndpointTests(APITestCase):
 
     def test_avatar_with_disallowed_content_type_is_rejected(self):
         from django.core.files.uploadedfile import SimpleUploadedFile
+        from io import BytesIO
 
-        import base64
+        from PIL import Image
 
-        png_bytes = base64.b64decode(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4"
-            "nGNgYGAAAAAEAAH2yAAAAAElFTkSuQmCC"
-        )
+        buffer = BytesIO()
+        Image.new("RGB", (1, 1), color=(0, 128, 255)).save(buffer, format="PNG")
         avatar = SimpleUploadedFile(
-            "avatar.png", png_bytes, content_type="text/plain"
+            "avatar.png", buffer.getvalue(), content_type="text/plain"
         )
 
         response = self.client.patch(

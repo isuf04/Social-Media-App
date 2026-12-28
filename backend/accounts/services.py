@@ -29,9 +29,18 @@ class CloudinaryImageStorage:
         return result["public_id"]
 
     def delete(self, public_id):
-        """Removes an existing asset; ignores empty ids (no avatar yet)."""
-        if public_id:
+        """Removes an existing asset; ignores empty ids (no image yet).
+
+        Cloud API failures are tolerated so a remote hiccup can never roll
+        back an already-committed database change; the remote asset is then
+        simply an orphan that can be cleaned up from the Cloudinary console.
+        """
+        if not public_id:
+            return
+        try:
             cloudinary.uploader.destroy(public_id)
+        except Exception:
+            pass
 
     @staticmethod
     def build_url(public_id):

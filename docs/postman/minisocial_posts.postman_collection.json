@@ -1,0 +1,297 @@
+{
+  "info": {
+    "name": "MiniSocial — Post Management",
+    "description": "Postman cases for the posts CRUD endpoints. Request 1 logs in and captures the access token; request 2 creates a post and captures its id for the later requests.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8000/api" },
+    { "key": "accessToken", "value": "" },
+    { "key": "postId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Login — capture token",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/login/", "host": ["{{baseUrl}}"], "path": ["auth", "login", ""] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"yusuf\",\n  \"password\": \"StrongPass123!\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('accessToken', pm.response.json().access);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. POST posts — caption only",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+        ],
+        "url": { "raw": "{{baseUrl}}/posts/", "host": ["{{baseUrl}}"], "path": ["posts", ""] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"caption\": \"My first MiniSocial post\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+              "const body = pm.response.json();",
+              "pm.test('Author is the logged-in user', () => {",
+              "    pm.expect(body.author.username).to.eql('yusuf');",
+              "});",
+              "pm.collectionVariables.set('postId', body.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. POST posts — image rejected when type wrong",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": { "raw": "{{baseUrl}}/posts/", "host": ["{{baseUrl}}"], "path": ["posts", ""] },
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            { "key": "image", "type": "file", "src": [] }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Attach a non-image file (e.g. notes.txt) to verify rejection.",
+              "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. POST posts — empty body rejected",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+        ],
+        "url": { "raw": "{{baseUrl}}/posts/", "host": ["{{baseUrl}}"], "path": ["posts", ""] },
+        "body": { "mode": "raw", "raw": "{}" }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. GET posts — paginated list",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": { "raw": "{{baseUrl}}/posts/", "host": ["{{baseUrl}}"], "path": ["posts", ""] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Paginated results present', () => {",
+              "    pm.expect(pm.response.json().results).to.be.an('array');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. GET posts/{id} — detail",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": { "raw": "{{baseUrl}}/posts/{{postId}}/", "host": ["{{baseUrl}}"], "path": ["posts", "{{postId}}", ""] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Payload includes author block and image_url', () => {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body).to.have.property('author');",
+              "    pm.expect(body).to.have.property('image_url');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. PATCH posts/{id} — update caption",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+        ],
+        "url": { "raw": "{{baseUrl}}/posts/{{postId}}/", "host": ["{{baseUrl}}"], "path": ["posts", "{{postId}}", ""] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"caption\": \"Edited caption\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Caption updated', () => {",
+              "    pm.expect(pm.response.json().caption).to.eql('Edited caption');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. PATCH posts/{id} — upload/replace image (multipart)",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": { "raw": "{{baseUrl}}/posts/{{postId}}/", "host": ["{{baseUrl}}"], "path": ["posts", "{{postId}}", ""] },
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            { "key": "image", "type": "file", "src": [] }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Attach a JPEG/PNG/WebP under 5 MB. Requires real Cloudinary credentials.",
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "9. GET posts/{id} — after image upload",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": { "raw": "{{baseUrl}}/posts/{{postId}}/", "host": ["{{baseUrl}}"], "path": ["posts", "{{postId}}", ""] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Image URL present when an image was uploaded', () => {",
+              "    pm.expect(pm.response.json().image_url).to.not.be.undefined;",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10. DELETE posts/{id} — owner removes post",
+      "request": {
+        "method": "DELETE",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": { "raw": "{{baseUrl}}/posts/{{postId}}/", "host": ["{{baseUrl}}"], "path": ["posts", "{{postId}}", ""] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 204', () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11. GET posts/{id} — deleted post returns 404",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+        "url": { "raw": "{{baseUrl}}/posts/{{postId}}/", "host": ["{{baseUrl}}"], "path": ["posts", "{{postId}}", ""] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "12. GET posts — without token fails",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/posts/", "host": ["{{baseUrl}}"], "path": ["posts", ""] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status is 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

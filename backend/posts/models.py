@@ -28,6 +28,17 @@ class Post(models.Model):
     def __str__(self):
         return f"Post {self.pk} by {self.author.username}"
 
+    def get_image(self):
+        """Returns the related PostImage row, or None when there is none.
+
+        Reverse one-to-one access raises PostImage.DoesNotExist instead of
+        returning None, so every reader goes through this safe method.
+        """
+        try:
+            return self.image
+        except PostImage.DoesNotExist:
+            return None
+
 
 class PostImage(models.Model):
     """Cloudinary asset metadata for one post (`post_images` table).
