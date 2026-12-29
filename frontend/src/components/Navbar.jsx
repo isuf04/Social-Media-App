@@ -1,10 +1,8 @@
 import { useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
-
 import { useAuth } from "../context/AuthContext";
 import Avatar from "./Avatar";
 
-/* SVG icon helpers — inline to keep dependencies minimal */
 function HomeIcon({ active }) {
   return (
     <svg viewBox="0 0 24 24" className="h-6 w-6" fill={active ? "currentColor" : "none"} stroke="currentColor" strokeWidth={active ? 0 : 2}>
@@ -16,6 +14,13 @@ function SearchIcon() {
   return (
     <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth={2}>
       <circle cx="11" cy="11" r="8" /><path strokeLinecap="round" d="M21 21l-4.35-4.35" />
+    </svg>
+  );
+}
+function ExploreIcon({ active }) {
+  return (
+    <svg viewBox="0 0 24 24" className="h-6 w-6" fill={active ? "currentColor" : "none"} stroke="currentColor" strokeWidth={active ? 0 : 2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
     </svg>
   );
 }
@@ -45,72 +50,60 @@ export default function Navbar() {
     navigate("/login");
   }
 
+  const navCls = ({ isActive }) =>
+    `flex items-center justify-center rounded-xl p-2 transition-colors ${isActive ? "text-pink-500" : "text-gray-500 hover:text-gray-900 hover:bg-gray-100"}`;
+
   return (
     <header className="sticky top-0 z-20 border-b border-gray-100 bg-white/95 backdrop-blur-sm">
       <nav className="mx-auto flex h-14 max-w-3xl items-center justify-between px-4">
 
         {/* Brand */}
-        <Link to="/" className="gradient-text text-xl font-black tracking-tight">
-          MiniSocial
-        </Link>
+        <Link to="/" className="gradient-text text-xl font-black tracking-tight">MiniSocial</Link>
 
         {user ? (
-          <div className="flex items-center gap-1">
-            {/* Nav icons */}
-            <NavLink to="/" end title="Home"
-              className={({ isActive }) => `flex items-center justify-center rounded-xl p-2 transition-colors ${isActive ? "text-pink-500" : "text-gray-500 hover:text-gray-900 hover:bg-gray-100"}`}>
+          <div className="flex items-center gap-0.5">
+            <NavLink to="/" end title="Home" className={navCls}>
               {({ isActive }) => <HomeIcon active={isActive} />}
             </NavLink>
-
-            <NavLink to="/search" title="Search"
-              className={({ isActive }) => `flex items-center justify-center rounded-xl p-2 transition-colors ${isActive ? "text-pink-500" : "text-gray-500 hover:text-gray-900 hover:bg-gray-100"}`}>
+            <NavLink to="/search" title="Search" className={navCls}>
               <SearchIcon />
             </NavLink>
-
-            <NavLink to="/posts/new" title="Create post"
-              className={({ isActive }) => `flex items-center justify-center rounded-xl p-2 transition-colors ${isActive ? "text-pink-500" : "text-gray-500 hover:text-gray-900 hover:bg-gray-100"}`}>
+            <NavLink to="/explore" title="Explore" className={navCls}>
+              {({ isActive }) => <ExploreIcon active={isActive} />}
+            </NavLink>
+            <NavLink to="/posts/new" title="Create Post" className={navCls}>
               <PlusIcon />
             </NavLink>
-
-            <NavLink to="/notifications" title="Notifications"
-              className={({ isActive }) => `flex items-center justify-center rounded-xl p-2 transition-colors ${isActive ? "text-pink-500" : "text-gray-500 hover:text-gray-900 hover:bg-gray-100"}`}>
+            <NavLink to="/notifications" title="Notifications" className={navCls}>
               {({ isActive }) => <BellIcon active={isActive} />}
             </NavLink>
 
-            {/* Avatar menu */}
+            {/* Avatar dropdown */}
             <div className="relative ml-1">
-              <button
-                type="button"
-                onClick={() => setMenuOpen((o) => !o)}
-                className="flex items-center rounded-full focus:outline-none focus:ring-2 focus:ring-pink-400 focus:ring-offset-1"
-              >
+              <button type="button" onClick={() => setMenuOpen(o => !o)}
+                className="flex items-center rounded-full focus:outline-none focus:ring-2 focus:ring-pink-400 focus:ring-offset-1">
                 <Avatar user={user} className="h-8 w-8" ring />
               </button>
 
               {menuOpen && (
-                <div className="absolute right-0 mt-2 w-44 card overflow-hidden shadow-lg z-30">
-                  <Link
-                    to={`/users/${user.id}`}
-                    onClick={() => setMenuOpen(false)}
-                    className="flex items-center gap-2 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50"
-                  >
+                <div className="absolute right-0 mt-2 w-48 card overflow-hidden shadow-lg z-30">
+                  <Link to={`/users/${user.id}`} onClick={() => setMenuOpen(false)}
+                    className="flex items-center gap-2 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">
                     <Avatar user={user} className="h-7 w-7" />
-                    <span className="font-medium truncate">{user.username}</span>
+                    <span className="font-semibold truncate">{user.username}</span>
                   </Link>
                   <div className="border-t border-gray-100" />
-                  <Link
-                    to="/profile/edit"
-                    onClick={() => setMenuOpen(false)}
-                    className="block px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50"
-                  >
-                    Edit Profile
+                  <Link to="/posts/saved" onClick={() => setMenuOpen(false)}
+                    className="flex items-center gap-2 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">
+                    🔖 Saved Posts
+                  </Link>
+                  <Link to="/settings" onClick={() => setMenuOpen(false)}
+                    className="flex items-center gap-2 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50">
+                    ⚙️ Settings
                   </Link>
                   <div className="border-t border-gray-100" />
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className="w-full px-4 py-2.5 text-left text-sm text-red-600 hover:bg-red-50"
-                  >
+                  <button type="button" onClick={handleLogout}
+                    className="w-full px-4 py-2.5 text-left text-sm text-red-600 hover:bg-red-50">
                     Log out
                   </button>
                 </div>
@@ -119,12 +112,8 @@ export default function Navbar() {
           </div>
         ) : (
           <div className="flex items-center gap-3">
-            <Link to="/login" className="text-sm font-medium text-gray-700 hover:text-gray-900">
-              Log in
-            </Link>
-            <Link to="/register" className="btn-gradient rounded-lg px-4 py-1.5 text-sm font-semibold">
-              Sign up
-            </Link>
+            <Link to="/login" className="text-sm font-medium text-gray-700 hover:text-gray-900">Log in</Link>
+            <Link to="/register" className="btn-gradient rounded-lg px-4 py-1.5 text-sm font-semibold">Sign up</Link>
           </div>
         )}
       </nav>
