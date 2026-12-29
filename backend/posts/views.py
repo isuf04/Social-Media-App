@@ -5,7 +5,7 @@ from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import generics, status
-from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -46,7 +46,8 @@ def post_qs(user):
 
 class PostListCreateView(generics.ListCreateAPIView):
     permission_classes = [IsAuthenticated]
-    parser_classes     = [MultiPartParser, FormParser]
+    # JSON keeps caption-only creates/edits working; multipart carries images.
+    parser_classes     = [MultiPartParser, FormParser, JSONParser]
 
     def get_queryset(self):
         return post_qs(self.request.user).order_by("-created_at")
@@ -63,7 +64,7 @@ class PostListCreateView(generics.ListCreateAPIView):
 
 class PostDetailView(generics.RetrieveUpdateDestroyAPIView):
     permission_classes = [IsAuthenticated, IsOwnerOrReadOnly]
-    parser_classes     = [MultiPartParser, FormParser]
+    parser_classes     = [MultiPartParser, FormParser, JSONParser]
 
     def get_queryset(self):
         return post_qs(self.request.user)
@@ -136,9 +137,11 @@ class FeedView(generics.ListAPIView):
 
     def get_queryset(self):
         user = self.request.user
-        # Exclude muted users from feed
-        muted_ids = MutedUser.objects.filter(muter=user).values_list("muted_id", flat=True)
-        followed  = Follow.objects.filter(follower=user).values_list("followed_id", flat=True)
+        # Exclude muted users from feed. Subquery querysets (not evaluated
+        # lists) keep the followed/muted lookups inside the main SQL query
+        # instead of spending two extra round trips per feed page.
+        muted_ids = MutedUser.objects.filter(muter=user).values("muted_id")
+        followed  = Follow.objects.filter(follower=user).values("followed_id")
         return annotate_posts(
             Post.objects.filter(Q(author_id__in=followed) | Q(author=user))
             .exclude(author_id__in=muted_ids)

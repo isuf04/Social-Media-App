@@ -21,10 +21,13 @@ class Post(models.Model):
         return f"Post {self.pk} by {self.author.username}"
 
     def get_image(self):
-        return self.images.order_by("order").first()
+        # Reads the prefetched cache when available (PostImage.Meta ordering
+        # is "order"), so list endpoints never issue a per-post query.
+        images = list(self.images.all())
+        return images[0] if images else None
 
     def get_images(self):
-        return self.images.order_by("order")
+        return self.images.all()
 
     def increment_views(self, user):
         """Increment view count — only count unique views per user."""

@@ -234,14 +234,11 @@ class ProfileEndpointTests(APITestCase):
 
     def test_avatar_with_disallowed_content_type_is_rejected(self):
         from django.core.files.uploadedfile import SimpleUploadedFile
-        from io import BytesIO
 
-        from PIL import Image
-
-        buffer = BytesIO()
-        Image.new("RGB", (1, 1), color=(0, 128, 255)).save(buffer, format="PNG")
+        # Text bytes renamed to avatar.png must fail the magic-byte check,
+        # whatever the declared content type claims.
         avatar = SimpleUploadedFile(
-            "avatar.png", buffer.getvalue(), content_type="text/plain"
+            "avatar.png", b"definitely not an image", content_type="image/png"
         )
 
         response = self.client.patch(
@@ -387,11 +384,15 @@ class PayloadPrivacyTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         for row in response.data["results"]:
-            self.assertEqual(sorted(row.keys()), ["avatar_url", "id", "username"])
+            self.assertEqual(
+                sorted(row.keys()), ["avatar_url", "id", "is_online", "username"]
+            )
 
     def test_user_list_only_exposes_public_fields(self):
         response = self.client.get("/api/users/", **self.auth_headers)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         for row in response.data["results"]:
-            self.assertEqual(sorted(row.keys()), ["avatar_url", "id", "username"])
+            self.assertEqual(
+                sorted(row.keys()), ["avatar_url", "id", "is_online", "username"]
+            )

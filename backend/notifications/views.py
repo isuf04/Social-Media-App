@@ -23,7 +23,8 @@ class NotificationListView(generics.ListAPIView):
     def get_queryset(self):
         return (
             Notification.objects.filter(recipient=self.request.user)
-            .select_related("actor", "actor__profile", "post", "post__image")
+            .select_related("actor", "actor__profile", "post")
+            .prefetch_related("post__images")
             .order_by("-created_at")
         )
 

@@ -67,19 +67,22 @@ class PostCrudTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_image_with_disallowed_content_type_is_rejected(self):
-        avatar = SimpleUploadedFile(
-            "avatar.png", make_png_bytes(), content_type="text/plain"
+        # Text bytes renamed to photo.png: the magic-byte check must reject
+        # the file even when the declared name and content type look like a
+        # real image.
+        fake = SimpleUploadedFile(
+            "photo.png", b"definitely not an image", content_type="image/png"
         )
 
         response = self.client.post(
             POSTS_URL,
-            {"image": avatar},
+            {"images": [fake]},
             format="multipart",
             **self.auth_headers,
         )
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("image", response.data)
+        self.assertIn("images", response.data)
 
     def test_create_requires_authentication(self):
         response = self.client.post(POSTS_URL, {"caption": "anon"}, format="json")
