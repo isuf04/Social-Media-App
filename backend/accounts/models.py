@@ -19,11 +19,14 @@ class Profile(models.Model):
     user = models.OneToOneField(
         "accounts.User", on_delete=models.CASCADE, related_name="profile"
     )
-    bio = models.CharField(max_length=500, blank=True)
+    bio            = models.CharField(max_length=500, blank=True)
     avatar_public_id = models.CharField(max_length=255, blank=True)
-    website = models.URLField(blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
+    website        = models.URLField(blank=True)
+    is_private     = models.BooleanField(default=False)       # private account
+    totp_secret    = models.CharField(max_length=64, blank=True)  # 2FA secret
+    totp_enabled   = models.BooleanField(default=False)
+    created_at     = models.DateTimeField(auto_now_add=True)
+    updated_at     = models.DateTimeField(auto_now=True)
 
     class Meta:
         db_table = "user_profiles"
@@ -33,13 +36,8 @@ class Profile(models.Model):
 
 
 class Block(models.Model):
-    """User blocking — blocked user cannot see blocker's content."""
-    blocker = models.ForeignKey(
-        "accounts.User", on_delete=models.CASCADE, related_name="blocking"
-    )
-    blocked = models.ForeignKey(
-        "accounts.User", on_delete=models.CASCADE, related_name="blocked_by"
-    )
+    blocker = models.ForeignKey("accounts.User", on_delete=models.CASCADE, related_name="blocking")
+    blocked = models.ForeignKey("accounts.User", on_delete=models.CASCADE, related_name="blocked_by")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -54,3 +52,20 @@ class Block(models.Model):
 
     def __str__(self):
         return f"{self.blocker.username} blocked {self.blocked.username}"
+
+
+class RecentlyViewed(models.Model):
+    """Track which posts a user has recently viewed."""
+    user       = models.ForeignKey("accounts.User", on_delete=models.CASCADE, related_name="viewed_posts")
+    post       = models.ForeignKey("posts.Post",    on_delete=models.CASCADE, related_name="viewers")
+    viewed_at  = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "recently_viewed"
+        ordering = ("-viewed_at",)
+        constraints = [
+            models.UniqueConstraint(fields=["user", "post"], name="uq_recently_viewed"),
+        ]
+
+    def __str__(self):
+        return f"{self.user.username} viewed post {self.post_id}"

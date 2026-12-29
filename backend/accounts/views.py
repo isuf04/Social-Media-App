@@ -1,4 +1,4 @@
-"""API views for authentication, profiles, password change, block."""
+"""Accounts views — auth, profiles, 2FA, recently viewed, block, suggestions."""
 
 from rest_framework import generics, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -7,43 +7,39 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import Block, User
+from .models import Block, RecentlyViewed, User
 from .serializers import (
-    ChangePasswordSerializer,
-    LoginSerializer,
-    ProfileSerializer,
-    ProfileUpdateSerializer,
-    RegisterSerializer,
-    UserSerializer,
-    UserSummarySerializer,
+    ChangePasswordSerializer, LoginSerializer, ProfileSerializer,
+    ProfileUpdateSerializer, RegisterSerializer,
+    UserSerializer, UserSummarySerializer,
 )
 from .services import ImageUploadError, avatar_storage
+from .two_factor import generate_qr_base64, generate_totp_secret, verify_totp
 
 
 def user_list_queryset(search_term=None):
-    queryset = User.objects.select_related("profile").order_by("username")
+    qs = User.objects.select_related("profile").order_by("username")
     if search_term:
-        queryset = queryset.filter(username__icontains=search_term)
-    return queryset
+        qs = qs.filter(username__icontains=search_term)
+    return qs
 
 
-# ── Auth ──────────────────────────────────────────────────────────────────
+# ── Auth ───────────────────────────────────────────────────────────────────
 
 class RegisterView(generics.CreateAPIView):
-    serializer_class = RegisterSerializer
+    serializer_class   = RegisterSerializer
     permission_classes = [AllowAny]
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user = serializer.save()
+        user    = serializer.save()
         refresh = RefreshToken.for_user(user)
-        return Response(
-            {"user": UserSerializer(user).data,
-             "access": str(refresh.access_token),
-             "refresh": str(refresh)},
-            status=status.HTTP_201_CREATED,
-        )
+        return Response({
+            "user":    UserSerializer(user).data,
+            "access":  str(refresh.access_token),
+            "refresh": str(refresh),
+        }, status=201)
 
 
 class LoginView(APIView):
@@ -53,9 +49,19 @@ class LoginView(APIView):
         serializer = LoginSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         payload = serializer.validated_data
+        user    = payload["user"]
+
+        # 2FA check — if enabled, require TOTP code
+        if user.profile.totp_enabled:
+            code = request.data.get("totp_code", "")
+            if not code:
+                return Response({"detail": "2FA code required.", "require_2fa": True}, status=200)
+            if not verify_totp(user.profile.totp_secret, str(code)):
+                return Response({"detail": "Invalid 2FA code."}, status=400)
+
         return Response({
-            "user": UserSerializer(payload["user"]).data,
-            "access": payload["access"],
+            "user":    UserSerializer(user).data,
+            "access":  payload["access"],
             "refresh": payload["refresh"],
         })
 
@@ -64,18 +70,18 @@ class LogoutView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        refresh_token = request.data.get("refresh")
-        if not refresh_token:
-            return Response({"detail": "refresh token is required."}, status=status.HTTP_400_BAD_REQUEST)
+        token = request.data.get("refresh")
+        if not token:
+            return Response({"detail": "refresh token required."}, status=400)
         try:
-            RefreshToken(refresh_token).blacklist()
+            RefreshToken(token).blacklist()
         except TokenError:
-            return Response({"detail": "Invalid or expired refresh token."}, status=status.HTTP_400_BAD_REQUEST)
-        return Response({"detail": "Logged out successfully."})
+            return Response({"detail": "Invalid token."}, status=400)
+        return Response({"detail": "Logged out."})
 
 
 class MeView(generics.RetrieveAPIView):
-    serializer_class = UserSerializer
+    serializer_class   = UserSerializer
     permission_classes = [IsAuthenticated]
 
     def get_object(self):
@@ -83,7 +89,6 @@ class MeView(generics.RetrieveAPIView):
 
 
 class ChangePasswordView(APIView):
-    """POST /api/auth/change-password/"""
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -91,23 +96,65 @@ class ChangePasswordView(APIView):
         serializer.is_valid(raise_exception=True)
         request.user.set_password(serializer.validated_data["new_password"])
         request.user.save()
-        return Response({"detail": "Password changed successfully."})
+        return Response({"detail": "Password changed."})
 
 
 class DeleteAccountView(APIView):
-    """DELETE /api/auth/delete-account/"""
     permission_classes = [IsAuthenticated]
 
     def delete(self, request):
-        user = request.user
-        user.delete()
-        return Response({"detail": "Account deleted."}, status=status.HTTP_204_NO_CONTENT)
+        request.user.delete()
+        return Response({"detail": "Account deleted."}, status=204)
 
 
-# ── Profiles ──────────────────────────────────────────────────────────────
+# ── 2FA ────────────────────────────────────────────────────────────────────
+
+class TwoFASetupView(APIView):
+    """GET  /api/auth/2fa/setup/  → returns QR code
+       POST /api/auth/2fa/setup/  → verify code and enable 2FA"""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        profile = request.user.profile
+        if not profile.totp_secret:
+            profile.totp_secret = generate_totp_secret()
+            profile.save(update_fields=["totp_secret"])
+        qr = generate_qr_base64(profile.totp_secret, request.user.username)
+        return Response({"qr_code": f"data:image/png;base64,{qr}", "secret": profile.totp_secret})
+
+    def post(self, request):
+        code    = request.data.get("code", "")
+        profile = request.user.profile
+        if not profile.totp_secret:
+            return Response({"detail": "Start setup first (GET this endpoint)."}, status=400)
+        if not verify_totp(profile.totp_secret, str(code)):
+            return Response({"detail": "Invalid code. Try again."}, status=400)
+        profile.totp_enabled = True
+        profile.save(update_fields=["totp_enabled"])
+        return Response({"detail": "2FA enabled successfully!"})
+
+
+class TwoFADisableView(APIView):
+    """POST /api/auth/2fa/disable/"""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        code    = request.data.get("code", "")
+        profile = request.user.profile
+        if not profile.totp_enabled:
+            return Response({"detail": "2FA is not enabled."}, status=400)
+        if not verify_totp(profile.totp_secret, str(code)):
+            return Response({"detail": "Invalid code."}, status=400)
+        profile.totp_enabled = False
+        profile.totp_secret  = ""
+        profile.save(update_fields=["totp_enabled", "totp_secret"])
+        return Response({"detail": "2FA disabled."})
+
+
+# ── Profiles ───────────────────────────────────────────────────────────────
 
 class UserListView(generics.ListAPIView):
-    serializer_class = UserSummarySerializer
+    serializer_class   = UserSummarySerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
@@ -115,16 +162,15 @@ class UserListView(generics.ListAPIView):
 
 
 class UserSearchView(generics.ListAPIView):
-    serializer_class = UserSummarySerializer
+    serializer_class   = UserSummarySerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        term = self.request.query_params.get("q", "").strip()
-        return user_list_queryset(search_term=term)
+        return user_list_queryset(self.request.query_params.get("q", "").strip())
 
 
 class UserDetailView(generics.RetrieveAPIView):
-    serializer_class = ProfileSerializer
+    serializer_class   = ProfileSerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
@@ -138,75 +184,72 @@ class OwnProfileView(generics.RetrieveUpdateAPIView):
         return self.request.user
 
     def get_serializer_class(self):
-        if self.request.method == "PATCH":
-            return ProfileUpdateSerializer
-        return ProfileSerializer
+        return ProfileUpdateSerializer if self.request.method == "PATCH" else ProfileSerializer
 
     def retrieve(self, request, *args, **kwargs):
-        serializer = ProfileSerializer(request.user, context={"request": request})
-        return Response(serializer.data)
+        return Response(ProfileSerializer(request.user, context={"request": request}).data)
 
     def partial_update(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        validated = serializer.validated_data
-
+        v = serializer.validated_data
         profile = request.user.profile
-        if "bio" in validated:
-            profile.bio = validated["bio"]
-        if "website" in validated:
-            profile.website = validated["website"]
-        if "avatar" in validated:
-            try:
-                replaced = profile.avatar_public_id
-                profile.avatar_public_id = avatar_storage.upload(validated["avatar"])
-                avatar_storage.delete(replaced)
-            except ImageUploadError as exc:
-                return Response({"avatar": [str(exc)]}, status=status.HTTP_400_BAD_REQUEST)
-        profile.save()
 
+        if "bio"        in v: profile.bio        = v["bio"]
+        if "website"    in v: profile.website     = v["website"]
+        if "is_private" in v: profile.is_private  = v["is_private"]
+        if "avatar" in v:
+            try:
+                old = profile.avatar_public_id
+                profile.avatar_public_id = avatar_storage.upload(v["avatar"])
+                avatar_storage.delete(old)
+            except ImageUploadError as exc:
+                return Response({"avatar": [str(exc)]}, status=400)
+        profile.save()
         return Response(ProfileSerializer(request.user, context={"request": request}).data)
 
 
-# ── Block ─────────────────────────────────────────────────────────────────
+# ── Block ──────────────────────────────────────────────────────────────────
 
 class BlockView(APIView):
-    """POST/DELETE/GET /api/users/{user_id}/block/"""
     permission_classes = [IsAuthenticated]
 
-    def get_target(self, user_id):
+    def _get(self, uid):
         try:
-            return User.objects.get(pk=user_id)
+            return User.objects.get(pk=uid)
         except User.DoesNotExist:
             return None
 
     def get(self, request, user_id):
-        target = self.get_target(user_id)
-        if not target:
-            return Response({"detail": "User not found."}, status=404)
-        blocked = Block.objects.filter(blocker=request.user, blocked=target).exists()
-        return Response({"is_blocked": blocked})
+        t = self._get(user_id)
+        if not t: return Response({"detail": "Not found."}, status=404)
+        return Response({"is_blocked": Block.objects.filter(blocker=request.user, blocked=t).exists()})
 
     def post(self, request, user_id):
-        target = self.get_target(user_id)
-        if not target:
-            return Response({"detail": "User not found."}, status=404)
-        if target == request.user:
-            return Response({"detail": "Cannot block yourself."}, status=400)
-        _, created = Block.objects.get_or_create(blocker=request.user, blocked=target)
-        if not created:
-            return Response({"detail": "Already blocked."}, status=400)
-        # Also unfollow if following
+        t = self._get(user_id)
+        if not t: return Response({"detail": "Not found."}, status=404)
+        if t == request.user: return Response({"detail": "Cannot block yourself."}, status=400)
+        _, created = Block.objects.get_or_create(blocker=request.user, blocked=t)
+        if not created: return Response({"detail": "Already blocked."}, status=400)
         from follows.models import Follow
-        Follow.objects.filter(follower=request.user, followed=target).delete()
-        Follow.objects.filter(follower=target, followed=request.user).delete()
-        return Response({"detail": "User blocked."}, status=201)
+        Follow.objects.filter(follower=request.user, followed=t).delete()
+        Follow.objects.filter(follower=t, followed=request.user).delete()
+        return Response({"detail": "Blocked."}, status=201)
 
     def delete(self, request, user_id):
-        target = self.get_target(user_id)
-        if not target:
-            return Response({"detail": "User not found."}, status=404)
-        deleted, _ = Block.objects.filter(blocker=request.user, blocked=target).delete()
-        if deleted == 0:
-            return Response({"detail": "Not blocked."}, status=400)
-        return Response({"detail": "User unblocked."})
+        t = self._get(user_id)
+        if not t: return Response({"detail": "Not found."}, status=404)
+        d, _ = Block.objects.filter(blocker=request.user, blocked=t).delete()
+        if d == 0: return Response({"detail": "Not blocked."}, status=400)
+        return Response({"detail": "Unblocked."})
+
+
+# ── Recently Viewed ────────────────────────────────────────────────────────
+
+class ClearRecentlyViewedView(APIView):
+    """DELETE /api/posts/recently-viewed/clear/"""
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request):
+        RecentlyViewed.objects.filter(user=request.user).delete()
+        return Response({"detail": "Recently viewed cleared."})

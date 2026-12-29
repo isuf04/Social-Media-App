@@ -1,3 +1,4 @@
+// PostCard — multiple images carousel, report button, share link, hashtag links
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
@@ -7,122 +8,168 @@ import LikeButton from "./LikeButton";
 import SaveButton from "./SaveButton";
 
 function DotsIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor">
-      <circle cx="5" cy="12" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="19" cy="12" r="1.5" />
-    </svg>
-  );
+  return <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor"><circle cx="5" cy="12" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="19" cy="12" r="1.5" /></svg>;
 }
 function CommentIcon() {
+  return <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" /></svg>;
+}
+function ShareIcon() {
+  return <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={1.8}><path strokeLinecap="round" strokeLinejoin="round" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" /></svg>;
+}
+
+function timeAgo(d) {
+  const s = (Date.now() - new Date(d)) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s/60)}m`;
+  if (s < 86400) return `${Math.floor(s/3600)}h`;
+  if (s < 604800) return `${Math.floor(s/86400)}d`;
+  return new Date(d).toLocaleDateString();
+}
+
+function CaptionText({ text }) {
+  if (!text) return null;
+  return <>{text.split(/(#\w+|@\w+)/g).map((p, i) => {
+    if (p.startsWith("#")) return <Link key={i} to={`/hashtag/${p.slice(1)}`} className="text-pink-500 font-medium hover:underline">{p}</Link>;
+    if (p.startsWith("@")) return <span key={i} className="text-blue-500 font-medium">{p}</span>;
+    return <span key={i}>{p}</span>;
+  })}</>;
+}
+
+function ImageCarousel({ images, imageUrl }) {
+  const [current, setCurrent] = useState(0);
+  const list = images && images.length > 0 ? images : (imageUrl ? [{ url: imageUrl }] : []);
+  if (list.length === 0) return null;
+  if (list.length === 1) return <img src={list[0].url} alt="Post" className="w-full object-cover max-h-[560px] bg-gray-100" loading="lazy" />;
   return (
-    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={1.8}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-    </svg>
+    <div className="relative">
+      <img src={list[current].url} alt={`Image ${current+1}`} className="w-full object-cover max-h-[560px] bg-gray-100" loading="lazy" />
+      {/* Arrows */}
+      {current > 0 && (
+        <button onClick={() => setCurrent(c => c-1)} className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-black/50 p-2 text-white hover:bg-black/70">‹</button>
+      )}
+      {current < list.length - 1 && (
+        <button onClick={() => setCurrent(c => c+1)} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-black/50 p-2 text-white hover:bg-black/70">›</button>
+      )}
+      {/* Dots */}
+      <div className="absolute bottom-2 left-1/2 flex -translate-x-1/2 gap-1">
+        {list.map((_, i) => (
+          <button key={i} onClick={() => setCurrent(i)}
+            className={`h-1.5 w-1.5 rounded-full transition-all ${i === current ? "bg-white w-3" : "bg-white/50"}`} />
+        ))}
+      </div>
+    </div>
   );
 }
 
-function timeAgo(dateStr) {
-  const diff = (Date.now() - new Date(dateStr)) / 1000;
-  if (diff < 60) return "just now";
-  if (diff < 3600) return `${Math.floor(diff / 60)}m`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
-  if (diff < 604800) return `${Math.floor(diff / 86400)}d`;
-  return new Date(dateStr).toLocaleDateString();
-}
+function ReportModal({ postId, onClose }) {
+  const reasons = ["spam", "hate", "violence", "nudity", "harassment", "other"];
+  const [reason, setReason] = useState("spam");
+  const [details, setDetails] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [done, setDone] = useState(false);
 
-// Render caption with clickable #hashtags and @mentions
-function CaptionText({ text }) {
-  if (!text) return null;
-  const parts = text.split(/(#\w+|@\w+)/g);
+  async function submit(e) {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      await api(`/posts/${postId}/report/`, { method: "POST", json: { reason, details } });
+      setDone(true);
+      setTimeout(onClose, 1500);
+    } catch { alert("Could not submit report."); }
+    finally { setSubmitting(false); }
+  }
+
   return (
-    <>
-      {parts.map((part, i) => {
-        if (part.startsWith("#")) {
-          const tag = part.slice(1);
-          return <Link key={i} to={`/hashtag/${tag}`} className="text-pink-500 font-medium hover:underline">{part}</Link>;
-        }
-        if (part.startsWith("@")) {
-          return <span key={i} className="text-blue-500 font-medium">{part}</span>;
-        }
-        return <span key={i}>{part}</span>;
-      })}
-    </>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
+      <div className="card w-full max-w-sm p-5">
+        {done ? (
+          <div className="text-center py-4"><div className="text-3xl mb-2">✅</div><p className="font-semibold text-green-600">Report submitted</p></div>
+        ) : (
+          <form onSubmit={submit} className="space-y-4">
+            <h3 className="font-bold text-gray-900">Report Post</h3>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase text-gray-500">Reason</label>
+              <select value={reason} onChange={e => setReason(e.target.value)} className="input-field">
+                {reasons.map(r => <option key={r} value={r}>{r.charAt(0).toUpperCase()+r.slice(1)}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase text-gray-500">Details (optional)</label>
+              <textarea value={details} onChange={e => setDetails(e.target.value)} rows={2} className="input-field resize-none" placeholder="Tell us more…" />
+            </div>
+            <div className="flex gap-2">
+              <button type="button" onClick={onClose} className="flex-1 rounded-xl border border-gray-200 py-2 text-sm font-semibold text-gray-600">Cancel</button>
+              <button type="submit" disabled={submitting} className="flex-1 rounded-xl bg-red-500 py-2 text-sm font-semibold text-white hover:bg-red-600 disabled:opacity-50">
+                {submitting ? "Sending…" : "Submit Report"}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
   );
 }
 
 export default function PostCard({ post, currentUser, onPostRemoved }) {
-  const [caption, setCaption] = useState(post.caption);
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(post.caption);
+  const [caption, setCaption]       = useState(post.caption);
+  const [editing, setEditing]       = useState(false);
+  const [draft, setDraft]           = useState(post.caption);
   const [showComments, setShowComments] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [menuOpen, setMenuOpen]     = useState(false);
+  const [saving, setSaving]         = useState(false);
+  const [showReport, setShowReport] = useState(false);
+  const [copied, setCopied]         = useState(false);
 
   const isOwner = currentUser && post.author.id === currentUser.id;
 
   async function saveCaption() {
     setSaving(true);
-    try {
-      await api(`/posts/${post.id}/`, { method: "PATCH", json: { caption: draft } });
-      setCaption(draft);
-      setEditing(false);
-    } catch {
-      alert("Could not update post.");
-    } finally {
-      setSaving(false);
-    }
+    try { await api(`/posts/${post.id}/`, { method: "PATCH", json: { caption: draft } }); setCaption(draft); setEditing(false); }
+    catch { alert("Could not update."); } finally { setSaving(false); }
   }
 
   async function deletePost() {
     if (!window.confirm("Delete this post?")) return;
     setMenuOpen(false);
-    try {
-      await api(`/posts/${post.id}/`, { method: "DELETE" });
-      onPostRemoved(post.id);
-    } catch {
-      alert("Could not delete post.");
-    }
+    try { await api(`/posts/${post.id}/`, { method: "DELETE" }); onPostRemoved(post.id); }
+    catch { alert("Could not delete."); }
+  }
+
+  function sharePost() {
+    const url = `${window.location.origin}/post/${post.id}`;
+    navigator.clipboard.writeText(url).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); });
+    setMenuOpen(false);
   }
 
   return (
     <article className="card mb-4 overflow-hidden">
       {/* Header */}
       <div className="flex items-center gap-3 px-4 py-3">
-        <Link to={`/users/${post.author.id}`}>
-          <Avatar user={post.author} className="h-10 w-10" ring />
-        </Link>
+        <Link to={`/users/${post.author.id}`}><Avatar user={post.author} className="h-10 w-10" ring /></Link>
         <div className="flex-1 min-w-0">
-          <Link to={`/users/${post.author.id}`} className="block font-semibold text-sm text-gray-900 hover:underline">
-            {post.author.username}
-          </Link>
+          <Link to={`/users/${post.author.id}`} className="block font-semibold text-sm text-gray-900 hover:underline">{post.author.username}</Link>
           <p className="text-xs text-gray-400">{timeAgo(post.created_at)}</p>
         </div>
-        {isOwner && (
-          <div className="relative">
-            <button type="button" onClick={() => setMenuOpen(o => !o)}
-              className="rounded-full p-1 text-gray-400 hover:text-gray-600 hover:bg-gray-100">
-              <DotsIcon />
-            </button>
-            {menuOpen && (
-              <div className="absolute right-0 mt-1 w-36 card shadow-lg overflow-hidden z-10">
-                <button type="button" onClick={() => { setDraft(caption); setEditing(true); setMenuOpen(false); }}
-                  className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-50">
-                  ✏️ Edit caption
-                </button>
-                <button type="button" onClick={deletePost}
-                  className="w-full px-4 py-2 text-left text-sm text-red-600 hover:bg-red-50">
-                  🗑️ Delete post
-                </button>
-              </div>
-            )}
-          </div>
-        )}
+        <div className="relative">
+          <button type="button" onClick={() => setMenuOpen(o => !o)} className="rounded-full p-1 text-gray-400 hover:text-gray-600 hover:bg-gray-100"><DotsIcon /></button>
+          {menuOpen && (
+            <div className="absolute right-0 mt-1 w-40 card shadow-lg overflow-hidden z-10">
+              {isOwner ? (
+                <>
+                  <button type="button" onClick={() => { setDraft(caption); setEditing(true); setMenuOpen(false); }} className="w-full px-4 py-2.5 text-left text-sm text-gray-700 hover:bg-gray-50">✏️ Edit caption</button>
+                  <button type="button" onClick={deletePost} className="w-full px-4 py-2.5 text-left text-sm text-red-600 hover:bg-red-50">🗑️ Delete post</button>
+                </>
+              ) : (
+                <button type="button" onClick={() => { setShowReport(true); setMenuOpen(false); }} className="w-full px-4 py-2.5 text-left text-sm text-red-600 hover:bg-red-50">🚩 Report post</button>
+              )}
+              <button type="button" onClick={sharePost} className="w-full px-4 py-2.5 text-left text-sm text-gray-700 hover:bg-gray-50">🔗 {copied ? "Link copied!" : "Copy link"}</button>
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Image */}
-      {post.image_url && (
-        <img src={post.image_url} alt="Post" className="w-full object-cover max-h-[560px] bg-gray-100" loading="lazy" />
-      )}
+      {/* Images carousel */}
+      <ImageCarousel images={post.images} imageUrl={post.image_url} />
 
       {/* Caption */}
       {editing ? (
@@ -130,33 +177,22 @@ export default function PostCard({ post, currentUser, onPostRemoved }) {
           <textarea value={draft} onChange={e => setDraft(e.target.value)} rows={3} autoFocus
             className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:border-pink-400 resize-none" />
           <div className="mt-2 flex gap-2">
-            <button onClick={saveCaption} disabled={saving}
-              className="btn-gradient rounded-lg px-3 py-1 text-xs font-semibold">
-              {saving ? "Saving…" : "Save"}
-            </button>
-            <button onClick={() => setEditing(false)}
-              className="rounded-lg border border-gray-200 px-3 py-1 text-xs font-medium text-gray-600">
-              Cancel
-            </button>
+            <button onClick={saveCaption} disabled={saving} className="btn-gradient rounded-lg px-3 py-1 text-xs font-semibold">{saving ? "Saving…" : "Save"}</button>
+            <button onClick={() => setEditing(false)} className="rounded-lg border border-gray-200 px-3 py-1 text-xs font-medium text-gray-600">Cancel</button>
           </div>
         </div>
       ) : caption ? (
         <p className="px-4 pt-3 pb-1 text-sm text-gray-800 leading-snug">
-          <Link to={`/users/${post.author.id}`} className="font-semibold hover:underline mr-1">
-            {post.author.username}
-          </Link>
+          <Link to={`/users/${post.author.id}`} className="font-semibold hover:underline mr-1">{post.author.username}</Link>
           <CaptionText text={caption} />
         </p>
       ) : null}
 
       {/* Hashtags */}
-      {post.hashtags && post.hashtags.length > 0 && (
+      {post.hashtags?.length > 0 && (
         <div className="flex flex-wrap gap-1 px-4 pb-2 pt-1">
           {post.hashtags.map(tag => (
-            <Link key={tag} to={`/hashtag/${tag}`}
-              className="rounded-full bg-pink-50 px-2 py-0.5 text-xs font-medium text-pink-500 hover:bg-pink-100">
-              #{tag}
-            </Link>
+            <Link key={tag} to={`/hashtag/${tag}`} className="rounded-full bg-pink-50 px-2 py-0.5 text-xs font-medium text-pink-500 hover:bg-pink-100">#{tag}</Link>
           ))}
         </div>
       )}
@@ -166,16 +202,18 @@ export default function PostCard({ post, currentUser, onPostRemoved }) {
         <LikeButton postId={post.id} likedByMe={post.liked_by_me} likeCount={post.like_count} />
         <button type="button" onClick={() => setShowComments(v => !v)}
           className="flex items-center gap-1.5 rounded-full px-2 py-1 text-sm font-semibold text-gray-500 hover:text-gray-700">
-          <CommentIcon />
-          <span>{post.comments_count}</span>
+          <CommentIcon /><span>{post.comments_count}</span>
         </button>
-        {/* Spacer */}
+        <button type="button" onClick={sharePost}
+          className={`flex items-center gap-1 rounded-full px-2 py-1 text-sm font-medium transition-colors ${copied ? "text-green-500" : "text-gray-400 hover:text-gray-700"}`}>
+          <ShareIcon />{copied && <span className="text-xs">Copied!</span>}
+        </button>
         <div className="flex-1" />
-        {/* Save button on the right */}
         <SaveButton postId={post.id} savedByMe={post.saved_by_me} />
       </div>
 
       {showComments && <CommentSection postId={post.id} />}
+      {showReport && <ReportModal postId={post.id} onClose={() => setShowReport(false)} />}
     </article>
   );
 }

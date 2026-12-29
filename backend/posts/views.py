@@ -1,31 +1,32 @@
-"""API views for posts, likes, comments, saves, hashtags, explore."""
+"""Post views — CRUD, multiple images, likes, saves, comments, reports, explore, recently viewed."""
 
 from django.db import IntegrityError
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import generics, status
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.email_service import send_new_comment_email, send_new_like_email
+from accounts.models import RecentlyViewed
 from accounts.permissions import IsCommentAuthorOrPostOwner, IsOwnerOrReadOnly
 from accounts.services import post_image_storage
 from follows.models import Follow
 from notifications.services import NotificationService
 
-from .models import Comment, Hashtag, Post, PostLike, SavedPost
+from .models import Comment, Hashtag, Post, PostLike, Report, SavedPost
 from .serializers import (
-    CommentSerializer,
-    CommentWriteSerializer,
-    PostSerializer,
-    PostWriteSerializer,
-    ReplySerializer,
+    CommentSerializer, CommentWriteSerializer,
+    PostSerializer, PostWriteSerializer,
+    ReplySerializer, ReportSerializer,
 )
 
 
-def annotate_post_queryset(queryset, user):
-    """Add like count, comment count, liked_by_me and saved_by_me in one query."""
-    return queryset.annotate(
+def annotate_posts(qs, user):
+    return qs.annotate(
         like_count=Count("likes", distinct=True),
         comments_count=Count("comments", filter=Q(comments__parent__isnull=True), distinct=True),
         liked_by_me=Count("likes", filter=Q(likes__user=user), distinct=True),
@@ -33,135 +34,129 @@ def annotate_post_queryset(queryset, user):
     )
 
 
-# ── Posts ─────────────────────────────────────────────────────────────────
+def post_qs(user):
+    return annotate_posts(
+        Post.objects.select_related("author", "author__profile")
+        .prefetch_related("images", "hashtags"),
+        user,
+    )
+
+
+# ── Posts ──────────────────────────────────────────────────────────────────
 
 class PostListCreateView(generics.ListCreateAPIView):
-    """GET/POST /api/posts/"""
     permission_classes = [IsAuthenticated]
+    parser_classes     = [MultiPartParser, FormParser]
 
     def get_queryset(self):
-        return annotate_post_queryset(
-            Post.objects.select_related("author", "author__profile", "image")
-            .prefetch_related("hashtags")
-            .order_by("-created_at"),
-            self.request.user,
-        )
+        return post_qs(self.request.user).order_by("-created_at")
 
     def get_serializer_class(self):
         return PostWriteSerializer if self.request.method == "POST" else PostSerializer
 
     def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
+        serializer = PostWriteSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         post = serializer.save()
-        return Response(
-            PostSerializer(post, context={"request": request}).data,
-            status=status.HTTP_201_CREATED,
-        )
+        return Response(PostSerializer(post, context={"request": request}).data, status=201)
 
 
 class PostDetailView(generics.RetrieveUpdateDestroyAPIView):
-    """GET/PATCH/DELETE /api/posts/{id}/"""
     permission_classes = [IsAuthenticated, IsOwnerOrReadOnly]
+    parser_classes     = [MultiPartParser, FormParser]
 
     def get_queryset(self):
-        return annotate_post_queryset(
-            Post.objects.select_related("author", "author__profile", "image")
-            .prefetch_related("hashtags"),
-            self.request.user,
-        )
+        return post_qs(self.request.user)
 
     def get_serializer_class(self):
         return PostWriteSerializer if self.request.method == "PATCH" else PostSerializer
 
+    def retrieve(self, request, *args, **kwargs):
+        post = self.get_object()
+        # Track recently viewed
+        RecentlyViewed.objects.update_or_create(user=request.user, post=post)
+        return Response(PostSerializer(post, context={"request": request}).data)
+
     def update(self, request, *args, **kwargs):
         instance = self.get_object()
-        serializer = self.get_serializer(instance, data=request.data, partial=True)
+        serializer = PostWriteSerializer(instance, data=request.data, partial=True, context={"request": request})
         serializer.is_valid(raise_exception=True)
         post = serializer.save()
         return Response(PostSerializer(post, context={"request": request}).data)
 
     def perform_destroy(self, instance):
-        image = instance.get_image()
-        public_id = image.public_id if image else None
+        for img in instance.images.all():
+            post_image_storage.delete(img.public_id)
         instance.delete()
-        post_image_storage.delete(public_id)
 
 
 class UserPostsView(generics.ListAPIView):
-    """GET /api/users/{user_id}/posts/"""
-    serializer_class = PostSerializer
+    serializer_class   = PostSerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        return annotate_post_queryset(
-            Post.objects.filter(author_id=self.kwargs["user_id"])
-            .select_related("author", "author__profile", "image")
-            .prefetch_related("hashtags")
-            .order_by("-created_at"),
-            self.request.user,
-        )
+        return post_qs(self.request.user).filter(
+            author_id=self.kwargs["user_id"]
+        ).order_by("-created_at")
 
 
-# ── Feed ──────────────────────────────────────────────────────────────────
+# ── Feed & Discover ────────────────────────────────────────────────────────
 
 class FeedView(generics.ListAPIView):
-    """GET /api/feed/"""
-    serializer_class = PostSerializer
+    serializer_class   = PostSerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
         user = self.request.user
-        followed_ids = Follow.objects.filter(follower=user).values_list("followed_id", flat=True)
-        return annotate_post_queryset(
-            Post.objects.filter(Q(author_id__in=followed_ids) | Q(author=user))
-            .select_related("author", "author__profile", "image")
-            .prefetch_related("hashtags")
-            .order_by("-created_at"),
-            user,
-        )
+        followed = Follow.objects.filter(follower=user).values_list("followed_id", flat=True)
+        return post_qs(user).filter(
+            Q(author_id__in=followed) | Q(author=user)
+        ).order_by("-created_at")
 
-
-# ── Explore ───────────────────────────────────────────────────────────────
 
 class ExploreView(generics.ListAPIView):
-    """GET /api/explore/ — most liked posts in the last 7 days."""
-    serializer_class = PostSerializer
+    serializer_class   = PostSerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        from django.utils import timezone
         from datetime import timedelta
         week_ago = timezone.now() - timedelta(days=7)
-        return annotate_post_queryset(
+        return annotate_posts(
             Post.objects.filter(created_at__gte=week_ago)
-            .select_related("author", "author__profile", "image")
-            .prefetch_related("hashtags")
-            .order_by("-like_count", "-created_at"),
+            .select_related("author", "author__profile")
+            .prefetch_related("images", "hashtags"),
             self.request.user,
-        )
+        ).order_by("-like_count", "-created_at")
 
 
 class HashtagPostsView(generics.ListAPIView):
-    """GET /api/hashtags/{tag}/posts/"""
-    serializer_class = PostSerializer
+    serializer_class   = PostSerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        tag = self.kwargs["tag"].lower()
-        return annotate_post_queryset(
-            Post.objects.filter(hashtags__name=tag)
-            .select_related("author", "author__profile", "image")
-            .prefetch_related("hashtags")
-            .order_by("-created_at"),
-            self.request.user,
+        return post_qs(self.request.user).filter(
+            hashtags__name=self.kwargs["tag"].lower()
+        ).order_by("-created_at")
+
+
+class RecentlyViewedView(generics.ListAPIView):
+    """GET /api/posts/recently-viewed/"""
+    serializer_class   = PostSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        viewed_ids = (
+            RecentlyViewed.objects.filter(user=self.request.user)
+            .order_by("-viewed_at")
+            .values_list("post_id", flat=True)[:30]
         )
+        posts = {p.pk: p for p in post_qs(self.request.user).filter(pk__in=viewed_ids)}
+        return [posts[pid] for pid in viewed_ids if pid in posts]
 
 
-# ── Likes ─────────────────────────────────────────────────────────────────
+# ── Likes ──────────────────────────────────────────────────────────────────
 
 class PostLikeView(APIView):
-    """POST/DELETE/GET /api/posts/{pk}/like/"""
     permission_classes = [IsAuthenticated]
 
     def get_post(self):
@@ -171,7 +166,7 @@ class PostLikeView(APIView):
         return {"detail": detail, "like_count": PostLike.objects.filter(post=post).count()}
 
     def get(self, request, pk):
-        post = self.get_post()
+        post  = self.get_post()
         liked = PostLike.objects.filter(post=post, user=request.user).exists()
         return Response({"liked_by_me": liked})
 
@@ -180,30 +175,30 @@ class PostLikeView(APIView):
         try:
             PostLike.objects.create(post=post, user=request.user)
         except IntegrityError:
-            return Response({"detail": "You have already liked this post."}, status=400)
+            return Response({"detail": "Already liked."}, status=400)
         NotificationService.notify(post.author, request.user, "like", post=post)
+        send_new_like_email(post.author, request.user, post)
         return Response(self._payload(post, "Post liked."), status=201)
 
     def delete(self, request, pk):
-        post = self.get_post()
+        post    = self.get_post()
         deleted, _ = PostLike.objects.filter(post=post, user=request.user).delete()
         if deleted == 0:
-            return Response({"detail": "You have not liked this post yet."}, status=400)
+            return Response({"detail": "Not liked yet."}, status=400)
         NotificationService.remove(actor=request.user, verb="like", recipient=post.author, post=post)
         return Response(self._payload(post, "Post unliked."))
 
 
-# ── Save / Bookmark ───────────────────────────────────────────────────────
+# ── Save ───────────────────────────────────────────────────────────────────
 
 class PostSaveView(APIView):
-    """POST/DELETE/GET /api/posts/{pk}/save/"""
     permission_classes = [IsAuthenticated]
 
     def get_post(self):
         return get_object_or_404(Post, pk=self.kwargs["pk"])
 
     def get(self, request, pk):
-        post = self.get_post()
+        post  = self.get_post()
         saved = SavedPost.objects.filter(user=request.user, post=post).exists()
         return Response({"saved_by_me": saved})
 
@@ -216,33 +211,25 @@ class PostSaveView(APIView):
         return Response({"detail": "Post saved."}, status=201)
 
     def delete(self, request, pk):
-        post = self.get_post()
+        post    = self.get_post()
         deleted, _ = SavedPost.objects.filter(user=request.user, post=post).delete()
         if deleted == 0:
-            return Response({"detail": "Post not in saved."}, status=400)
+            return Response({"detail": "Not in saved."}, status=400)
         return Response({"detail": "Post unsaved."})
 
 
 class SavedPostsView(generics.ListAPIView):
-    """GET /api/posts/saved/"""
-    serializer_class = PostSerializer
+    serializer_class   = PostSerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        saved_ids = SavedPost.objects.filter(user=self.request.user).values_list("post_id", flat=True)
-        return annotate_post_queryset(
-            Post.objects.filter(pk__in=saved_ids)
-            .select_related("author", "author__profile", "image")
-            .prefetch_related("hashtags")
-            .order_by("-saves__created_at"),
-            self.request.user,
-        )
+        ids = SavedPost.objects.filter(user=self.request.user).values_list("post_id", flat=True)
+        return post_qs(self.request.user).filter(pk__in=ids).order_by("-created_at")
 
 
-# ── Comments ──────────────────────────────────────────────────────────────
+# ── Comments ───────────────────────────────────────────────────────────────
 
 class CommentListCreateView(generics.ListCreateAPIView):
-    """GET/POST /api/posts/{post_id}/comments/"""
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
@@ -265,20 +252,15 @@ class CommentListCreateView(generics.ListCreateAPIView):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         comment = serializer.save()
-        # Notify post author
         NotificationService.notify(comment.post.author, request.user, "comment", post=comment.post)
-        # If replying, also notify the parent comment author
+        send_new_comment_email(comment.post.author, request.user, comment.post, comment.content)
         if comment.parent and comment.parent.author != request.user:
             NotificationService.notify(comment.parent.author, request.user, "reply", post=comment.post)
-        return Response(
-            CommentSerializer(comment, context={"request": request}).data,
-            status=status.HTTP_201_CREATED,
-        )
+        return Response(CommentSerializer(comment, context={"request": request}).data, status=201)
 
 
 class CommentRepliesView(generics.ListAPIView):
-    """GET /api/comments/{comment_id}/replies/"""
-    serializer_class = ReplySerializer
+    serializer_class   = ReplySerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
@@ -290,7 +272,6 @@ class CommentRepliesView(generics.ListAPIView):
 
 
 class CommentDetailView(generics.RetrieveUpdateDestroyAPIView):
-    """GET/PATCH/DELETE /api/comments/{id}/"""
     permission_classes = [IsAuthenticated, IsCommentAuthorOrPostOwner]
 
     def get_queryset(self):
@@ -305,3 +286,23 @@ class CommentDetailView(generics.RetrieveUpdateDestroyAPIView):
             recipient=instance.post.author, post=instance.post,
         )
         instance.delete()
+
+
+# ── Report / Content Moderation ────────────────────────────────────────────
+
+class PostReportView(APIView):
+    """POST /api/posts/{pk}/report/"""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        post = get_object_or_404(Post, pk=pk)
+        serializer = ReportSerializer(
+            data=request.data,
+            context={"request": request, "post_id": post.pk}
+        )
+        serializer.is_valid(raise_exception=True)
+        try:
+            serializer.save()
+        except IntegrityError:
+            return Response({"detail": "You already reported this post."}, status=400)
+        return Response({"detail": "Report submitted. Our team will review it."}, status=201)
