@@ -1,4 +1,4 @@
-"""Serializers for authentication, profiles, password change."""
+"""Serializers for accounts — auth, profiles, password, mute."""
 
 from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
@@ -13,8 +13,8 @@ from .models import User
 from .services import avatar_storage
 from .validators import validate_image_upload
 
-MAX_AVATAR_BYTES  = 5 * 1024 * 1024
-ALLOWED_AVATAR_T  = {"image/jpeg", "image/png", "image/webp"}
+MAX_AVATAR_BYTES = 5 * 1024 * 1024
+ALLOWED_AVATAR_T = {"image/jpeg", "image/png", "image/webp"}
 
 
 class RegisterSerializer(serializers.ModelSerializer):
@@ -26,7 +26,7 @@ class RegisterSerializer(serializers.ModelSerializer):
         read_only_fields = ("id",)
 
     def validate(self, attrs):
-        tentative = User(username=attrs.get("username",""), email=attrs.get("email",""))
+        tentative = User(username=attrs.get("username", ""), email=attrs.get("email", ""))
         try:
             validate_password(attrs["password"], tentative)
         except DjangoValidationError as e:
@@ -62,29 +62,36 @@ def author_summary(user):
         "id":         user.id,
         "username":   user.username,
         "avatar_url": avatar_storage.build_url(user.profile.avatar_public_id),
+        "is_online":  user.profile.is_online,
     }
 
 
 class ProfileSerializer(serializers.ModelSerializer):
-    bio             = serializers.CharField(source="profile.bio",        read_only=True)
-    website         = serializers.CharField(source="profile.website",    read_only=True)
-    is_private      = serializers.BooleanField(source="profile.is_private", read_only=True)
-    totp_enabled    = serializers.BooleanField(source="profile.totp_enabled", read_only=True)
-    avatar_url      = serializers.SerializerMethodField()
-    followers_count = serializers.SerializerMethodField()
-    following_count = serializers.SerializerMethodField()
-    posts_count     = serializers.SerializerMethodField()
-    is_self         = serializers.SerializerMethodField()
-    is_following    = serializers.SerializerMethodField()
-    is_blocked      = serializers.SerializerMethodField()
+    bio                 = serializers.CharField(source="profile.bio",         read_only=True)
+    website             = serializers.CharField(source="profile.website",     read_only=True)
+    is_private          = serializers.BooleanField(source="profile.is_private",  read_only=True)
+    totp_enabled        = serializers.BooleanField(source="profile.totp_enabled", read_only=True)
+    is_online           = serializers.BooleanField(source="profile.is_online",   read_only=True)
+    last_seen           = serializers.DateTimeField(source="profile.last_seen",   read_only=True)
+    completion_percent  = serializers.IntegerField(source="profile.completion_percent", read_only=True)
+    avatar_url          = serializers.SerializerMethodField()
+    followers_count     = serializers.SerializerMethodField()
+    following_count     = serializers.SerializerMethodField()
+    posts_count         = serializers.SerializerMethodField()
+    is_self             = serializers.SerializerMethodField()
+    is_following        = serializers.SerializerMethodField()
+    is_blocked          = serializers.SerializerMethodField()
+    is_muted            = serializers.SerializerMethodField()
+    follows_you         = serializers.SerializerMethodField()
 
     class Meta:
         model  = User
         fields = (
             "id", "username", "first_name", "last_name",
-            "bio", "website", "is_private", "totp_enabled", "avatar_url",
-            "followers_count", "following_count", "posts_count",
-            "is_self", "is_following", "is_blocked",
+            "bio", "website", "is_private", "totp_enabled",
+            "is_online", "last_seen", "completion_percent",
+            "avatar_url", "followers_count", "following_count", "posts_count",
+            "is_self", "is_following", "is_blocked", "is_muted", "follows_you",
         )
 
     def get_avatar_url(self, u):
@@ -111,16 +118,30 @@ class ProfileSerializer(serializers.ModelSerializer):
         req = self.context["request"].user
         return False if req == u else Block.objects.filter(blocker=req, blocked=u).exists()
 
+    def get_is_muted(self, u):
+        from accounts.models import MutedUser
+        req = self.context["request"].user
+        return False if req == u else MutedUser.objects.filter(muter=req, muted=u).exists()
+
+    def get_follows_you(self, u):
+        """Does this user follow me?"""
+        req = self.context["request"].user
+        return False if req == u else Follow.objects.filter(follower=u, followed=req).exists()
+
 
 class UserSummarySerializer(serializers.ModelSerializer):
     avatar_url = serializers.SerializerMethodField()
+    is_online  = serializers.SerializerMethodField()
 
     class Meta:
         model  = User
-        fields = ("id", "username", "avatar_url")
+        fields = ("id", "username", "avatar_url", "is_online")
 
     def get_avatar_url(self, u):
         return avatar_storage.build_url(u.profile.avatar_public_id)
+
+    def get_is_online(self, u):
+        return u.profile.is_online
 
 
 class ProfileUpdateSerializer(serializers.Serializer):

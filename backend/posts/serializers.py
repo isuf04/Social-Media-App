@@ -1,4 +1,4 @@
-"""Serializers for posts (multiple images), likes, comments, saves, reports."""
+"""Serializers for posts — with views, pin, comment likes, copy caption."""
 
 import re
 from django.db import transaction
@@ -8,10 +8,10 @@ from accounts.serializers import author_summary
 from accounts.services import ImageUploadError, post_image_storage
 from accounts.validators import validate_image_upload
 
-from .models import Comment, Hashtag, Post, PostImage, Report, SavedPost
+from .models import Comment, CommentLike, Hashtag, Post, PostImage, Report, SavedPost
 
-MAX_IMAGE_BYTES  = 5 * 1024 * 1024
-ALLOWED_TYPES    = {"image/jpeg", "image/png", "image/webp"}
+MAX_IMAGE_BYTES     = 5 * 1024 * 1024
+ALLOWED_TYPES       = {"image/jpeg", "image/png", "image/webp"}
 MAX_IMAGES_PER_POST = 5
 
 
@@ -35,14 +35,16 @@ class PostImageSerializer(serializers.ModelSerializer):
 
 
 class PostSerializer(serializers.ModelSerializer):
-    author        = serializers.SerializerMethodField()
-    images        = PostImageSerializer(many=True, read_only=True, source="get_images")
-    image_url     = serializers.SerializerMethodField()   # first image for compatibility
-    like_count    = serializers.SerializerMethodField()
+    author         = serializers.SerializerMethodField()
+    images         = PostImageSerializer(many=True, read_only=True, source="get_images")
+    image_url      = serializers.SerializerMethodField()
+    like_count     = serializers.SerializerMethodField()
     comments_count = serializers.SerializerMethodField()
-    liked_by_me   = serializers.SerializerMethodField()
-    saved_by_me   = serializers.SerializerMethodField()
-    hashtags      = serializers.SerializerMethodField()
+    liked_by_me    = serializers.SerializerMethodField()
+    saved_by_me    = serializers.SerializerMethodField()
+    hashtags       = serializers.SerializerMethodField()
+    views_count    = serializers.IntegerField(read_only=True)
+    is_pinned      = serializers.BooleanField(read_only=True)
 
     class Meta:
         model  = Post
@@ -51,7 +53,8 @@ class PostSerializer(serializers.ModelSerializer):
             "images", "image_url",
             "like_count", "comments_count",
             "liked_by_me", "saved_by_me",
-            "hashtags", "created_at", "updated_at",
+            "hashtags", "views_count", "is_pinned",
+            "created_at", "updated_at",
         )
 
     def get_author(self, post):
@@ -88,11 +91,8 @@ class PostSerializer(serializers.ModelSerializer):
 
 
 class PostWriteSerializer(serializers.Serializer):
-    """Create / update a post with up to 5 images."""
     caption = serializers.CharField(required=False, allow_blank=True, default="")
-    images  = serializers.ListField(
-        child=serializers.ImageField(), required=False, allow_empty=True
-    )
+    images  = serializers.ListField(child=serializers.ImageField(), required=False, allow_empty=True)
 
     def validate_images(self, files):
         if len(files) > MAX_IMAGES_PER_POST:
@@ -102,9 +102,7 @@ class PostWriteSerializer(serializers.Serializer):
         return files
 
     def validate(self, attrs):
-        caption = attrs.get("caption", "")
-        images  = attrs.get("images", [])
-        if self.instance is None and not caption and not images:
+        if self.instance is None and not attrs.get("caption") and not attrs.get("images"):
             raise serializers.ValidationError("Add a caption or at least one image.")
         return attrs
 
@@ -112,7 +110,6 @@ class PostWriteSerializer(serializers.Serializer):
         files   = validated_data.pop("images", [])
         caption = validated_data.get("caption", "")
         author  = self.context["request"].user
-
         with transaction.atomic():
             post = Post.objects.create(author=author, caption=caption)
             for i, f in enumerate(files):
@@ -127,14 +124,12 @@ class PostWriteSerializer(serializers.Serializer):
     def update(self, instance, validated_data):
         files   = validated_data.pop("images", None)
         caption = validated_data.get("caption", instance.caption)
-
         with transaction.atomic():
             instance.caption = caption
             instance.save()
             if files is not None:
-                # Delete old images from Cloudinary
-                for old_img in instance.images.all():
-                    post_image_storage.delete(old_img.public_id)
+                for old in instance.images.all():
+                    post_image_storage.delete(old.public_id)
                 instance.images.all().delete()
                 for i, f in enumerate(files):
                     try:
@@ -147,34 +142,57 @@ class PostWriteSerializer(serializers.Serializer):
 
 
 class ReplySerializer(serializers.ModelSerializer):
-    author = serializers.SerializerMethodField()
+    author      = serializers.SerializerMethodField()
+    like_count  = serializers.SerializerMethodField()
+    liked_by_me = serializers.SerializerMethodField()
 
     class Meta:
         model  = Comment
-        fields = ("id", "author", "content", "created_at")
+        fields = ("id", "author", "content", "like_count", "liked_by_me", "created_at")
 
     def get_author(self, c):
         return author_summary(c.author)
+
+    def get_like_count(self, c):
+        return c.likes.count()
+
+    def get_liked_by_me(self, c):
+        req = self.context.get("request")
+        if not req or not req.user.is_authenticated:
+            return False
+        return CommentLike.objects.filter(user=req.user, comment=c).exists()
 
 
 class CommentSerializer(serializers.ModelSerializer):
     author        = serializers.SerializerMethodField()
     replies       = serializers.SerializerMethodField()
     replies_count = serializers.SerializerMethodField()
+    like_count    = serializers.SerializerMethodField()
+    liked_by_me   = serializers.SerializerMethodField()
 
     class Meta:
         model  = Comment
-        fields = ("id", "author", "content", "replies_count", "replies", "created_at", "updated_at")
+        fields = ("id", "author", "content", "like_count", "liked_by_me",
+                  "replies_count", "replies", "created_at", "updated_at")
 
     def get_author(self, c):
         return author_summary(c.author)
 
     def get_replies(self, c):
         qs = c.replies.select_related("author", "author__profile").order_by("created_at")[:2]
-        return ReplySerializer(qs, many=True).data
+        return ReplySerializer(qs, many=True, context=self.context).data
 
     def get_replies_count(self, c):
         return c.replies.count()
+
+    def get_like_count(self, c):
+        return c.likes.count()
+
+    def get_liked_by_me(self, c):
+        req = self.context.get("request")
+        if not req or not req.user.is_authenticated:
+            return False
+        return CommentLike.objects.filter(user=req.user, comment=c).exists()
 
 
 class CommentWriteSerializer(serializers.ModelSerializer):
@@ -186,16 +204,16 @@ class CommentWriteSerializer(serializers.ModelSerializer):
         fields = ("id", "content", "parent_id")
         read_only_fields = ("id",)
 
-    def validate_content(self, value):
-        if not value.strip():
+    def validate_content(self, v):
+        if not v.strip():
             raise serializers.ValidationError("Comment cannot be empty.")
-        return value
+        return v
 
-    def validate_parent_id(self, value):
-        if value is not None:
-            if not Comment.objects.filter(pk=value, post_id=self.context["post_id"], parent__isnull=True).exists():
+    def validate_parent_id(self, v):
+        if v is not None:
+            if not Comment.objects.filter(pk=v, post_id=self.context["post_id"], parent__isnull=True).exists():
                 raise serializers.ValidationError("Invalid parent comment.")
-        return value
+        return v
 
     def create(self, validated_data):
         validated_data["post_id"] = self.context["post_id"]

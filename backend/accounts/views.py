@@ -1,5 +1,6 @@
-"""Accounts views — auth, profiles, 2FA, recently viewed, block, suggestions."""
+"""Accounts views — auth, profiles, 2FA, mute, online status, block."""
 
+from django.utils import timezone
 from rest_framework import generics, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -7,7 +8,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import Block, RecentlyViewed, User
+from .models import Block, MutedUser, RecentlyViewed, User
 from .serializers import (
     ChangePasswordSerializer, LoginSerializer, ProfileSerializer,
     ProfileUpdateSerializer, RegisterSerializer,
@@ -51,13 +52,18 @@ class LoginView(APIView):
         payload = serializer.validated_data
         user    = payload["user"]
 
-        # 2FA check — if enabled, require TOTP code
+        # 2FA check
         if user.profile.totp_enabled:
             code = request.data.get("totp_code", "")
             if not code:
                 return Response({"detail": "2FA code required.", "require_2fa": True}, status=200)
             if not verify_totp(user.profile.totp_secret, str(code)):
                 return Response({"detail": "Invalid 2FA code."}, status=400)
+
+        # Mark online
+        user.profile.is_online  = True
+        user.profile.last_seen  = timezone.now()
+        user.profile.save(update_fields=["is_online", "last_seen"])
 
         return Response({
             "user":    UserSerializer(user).data,
@@ -70,6 +76,11 @@ class LogoutView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        # Mark offline
+        request.user.profile.is_online = False
+        request.user.profile.last_seen = timezone.now()
+        request.user.profile.save(update_fields=["is_online", "last_seen"])
+
         token = request.data.get("refresh")
         if not token:
             return Response({"detail": "refresh token required."}, status=400)
@@ -110,8 +121,6 @@ class DeleteAccountView(APIView):
 # ── 2FA ────────────────────────────────────────────────────────────────────
 
 class TwoFASetupView(APIView):
-    """GET  /api/auth/2fa/setup/  → returns QR code
-       POST /api/auth/2fa/setup/  → verify code and enable 2FA"""
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -126,23 +135,22 @@ class TwoFASetupView(APIView):
         code    = request.data.get("code", "")
         profile = request.user.profile
         if not profile.totp_secret:
-            return Response({"detail": "Start setup first (GET this endpoint)."}, status=400)
+            return Response({"detail": "Start setup first."}, status=400)
         if not verify_totp(profile.totp_secret, str(code)):
-            return Response({"detail": "Invalid code. Try again."}, status=400)
+            return Response({"detail": "Invalid code."}, status=400)
         profile.totp_enabled = True
         profile.save(update_fields=["totp_enabled"])
-        return Response({"detail": "2FA enabled successfully!"})
+        return Response({"detail": "2FA enabled!"})
 
 
 class TwoFADisableView(APIView):
-    """POST /api/auth/2fa/disable/"""
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
         code    = request.data.get("code", "")
         profile = request.user.profile
         if not profile.totp_enabled:
-            return Response({"detail": "2FA is not enabled."}, status=400)
+            return Response({"detail": "2FA not enabled."}, status=400)
         if not verify_totp(profile.totp_secret, str(code)):
             return Response({"detail": "Invalid code."}, status=400)
         profile.totp_enabled = False
@@ -215,10 +223,8 @@ class BlockView(APIView):
     permission_classes = [IsAuthenticated]
 
     def _get(self, uid):
-        try:
-            return User.objects.get(pk=uid)
-        except User.DoesNotExist:
-            return None
+        try: return User.objects.get(pk=uid)
+        except User.DoesNotExist: return None
 
     def get(self, request, user_id):
         t = self._get(user_id)
@@ -244,12 +250,42 @@ class BlockView(APIView):
         return Response({"detail": "Unblocked."})
 
 
+# ── Mute ───────────────────────────────────────────────────────────────────
+
+class MuteView(APIView):
+    """POST/DELETE/GET /api/users/{user_id}/mute/"""
+    permission_classes = [IsAuthenticated]
+
+    def _get(self, uid):
+        try: return User.objects.get(pk=uid)
+        except User.DoesNotExist: return None
+
+    def get(self, request, user_id):
+        t = self._get(user_id)
+        if not t: return Response({"detail": "Not found."}, status=404)
+        return Response({"is_muted": MutedUser.objects.filter(muter=request.user, muted=t).exists()})
+
+    def post(self, request, user_id):
+        t = self._get(user_id)
+        if not t: return Response({"detail": "Not found."}, status=404)
+        if t == request.user: return Response({"detail": "Cannot mute yourself."}, status=400)
+        _, created = MutedUser.objects.get_or_create(muter=request.user, muted=t)
+        if not created: return Response({"detail": "Already muted."}, status=400)
+        return Response({"detail": f"{t.username} muted. Their posts won't appear in your feed."}, status=201)
+
+    def delete(self, request, user_id):
+        t = self._get(user_id)
+        if not t: return Response({"detail": "Not found."}, status=404)
+        d, _ = MutedUser.objects.filter(muter=request.user, muted=t).delete()
+        if d == 0: return Response({"detail": "Not muted."}, status=400)
+        return Response({"detail": f"{t.username} unmuted."})
+
+
 # ── Recently Viewed ────────────────────────────────────────────────────────
 
 class ClearRecentlyViewedView(APIView):
-    """DELETE /api/posts/recently-viewed/clear/"""
     permission_classes = [IsAuthenticated]
 
     def delete(self, request):
         RecentlyViewed.objects.filter(user=request.user).delete()
-        return Response({"detail": "Recently viewed cleared."})
+        return Response({"detail": "Cleared."})
