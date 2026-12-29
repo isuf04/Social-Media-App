@@ -1,34 +1,29 @@
-// Toggles the current user's like for one post and updates its own counter.
-
 import { useState } from "react";
-
 import { api } from "../api/client";
 
 export default function LikeButton({ postId, likedByMe, likeCount }) {
   const [liked, setLiked] = useState(Boolean(likedByMe));
   const [count, setCount] = useState(likeCount ?? 0);
   const [busy, setBusy] = useState(false);
+  const [popped, setPopped] = useState(false);
 
-  async function toggleLike() {
+  async function toggle() {
     if (busy) return;
     setBusy(true);
     try {
       if (liked) {
         await api(`/posts/${postId}/like/`, { method: "DELETE" });
         setLiked(false);
-        setCount((current) => current - 1);
+        setCount((c) => c - 1);
       } else {
         await api(`/posts/${postId}/like/`, { method: "POST" });
         setLiked(true);
-        setCount((current) => current + 1);
+        setCount((c) => c + 1);
+        setPopped(true);
+        setTimeout(() => setPopped(false), 600);
       }
-    } catch (error) {
-      if (error.status === 400) {
-        // Already liked / not liked: trust the server's truth.
-        setLiked(!liked);
-      } else {
-        alert("The like action failed. Please try again.");
-      }
+    } catch (err) {
+      if (err.status === 400) setLiked(!liked);
     } finally {
       setBusy(false);
     }
@@ -37,12 +32,15 @@ export default function LikeButton({ postId, likedByMe, likeCount }) {
   return (
     <button
       type="button"
-      onClick={toggleLike}
-      className={`rounded-md px-2 py-1 text-sm font-medium ${
-        liked ? "text-red-600" : "text-gray-600 hover:text-gray-900"
-      }`}
+      onClick={toggle}
+      className="flex items-center gap-1.5 rounded-full px-2 py-1 text-sm font-semibold transition-all"
     >
-      {liked ? "♥" : "♡"} {count}
+      <span
+        className={`text-xl transition-transform duration-150 ${popped ? "scale-150" : "scale-100"} ${liked ? "text-red-500" : "text-gray-400 hover:text-red-400"}`}
+      >
+        {liked ? "❤️" : "🤍"}
+      </span>
+      <span className={liked ? "text-red-500" : "text-gray-500"}>{count}</span>
     </button>
   );
 }

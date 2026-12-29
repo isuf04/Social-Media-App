@@ -1,5 +1,3 @@
-// The visitor's own notifications with a per-item "mark read" action.
-
 import NotificationCard from "../components/NotificationCard";
 import { api } from "../api/client";
 import { usePaginatedList } from "../hooks/usePaginatedList";
@@ -7,56 +5,98 @@ import { usePaginatedList } from "../hooks/usePaginatedList";
 export default function NotificationsPage() {
   const notifications = usePaginatedList("/notifications/");
 
-  async function markRead(notificationId) {
+  const unreadCount = notifications.items.filter((n) => !n.is_read).length;
+
+  async function markRead(id) {
     try {
-      const updated = await api(`/notifications/${notificationId}/read/`, {
-        method: "PATCH",
-      });
-      notifications.setItems((current) =>
-        current.map((item) => (item.id === updated.id ? updated : item))
+      const updated = await api(`/notifications/${id}/read/`, { method: "PATCH" });
+      notifications.setItems((prev) =>
+        prev.map((n) => (n.id === updated.id ? updated : n))
       );
     } catch {
-      alert("The notification could not be marked as read.");
+      alert("Could not mark as read.");
     }
   }
 
+  async function markAllRead() {
+    const unread = notifications.items.filter((n) => !n.is_read);
+    await Promise.allSettled(
+      unread.map((n) =>
+        api(`/notifications/${n.id}/read/`, { method: "PATCH" }).then((updated) =>
+          notifications.setItems((prev) =>
+            prev.map((item) => (item.id === updated.id ? updated : item))
+          )
+        )
+      )
+    );
+  }
+
   return (
-    <section>
-      <h1 className="mb-4 text-lg font-semibold text-gray-900">Notifications</h1>
+    <div>
+      {/* Header */}
+      <div className="mb-5 flex items-center justify-between">
+        <div>
+          <h1 className="text-xl font-bold text-gray-900">Notifications</h1>
+          {unreadCount > 0 && (
+            <p className="text-xs text-pink-500 font-medium">{unreadCount} unread</p>
+          )}
+        </div>
+        {unreadCount > 0 && (
+          <button
+            type="button"
+            onClick={markAllRead}
+            className="rounded-full border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-600 hover:bg-gray-50"
+          >
+            Mark all read
+          </button>
+        )}
+      </div>
 
-      {notifications.error && (
-        <p className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-          Notifications could not be loaded.
-        </p>
-      )}
-
-      {!notifications.loading && notifications.items.length === 0 && (
-        <div className="rounded-lg border border-gray-200 bg-white p-8 text-center text-sm text-gray-600">
-          Nothing here yet. Likes, comments and new followers will appear in
-          this list.
+      {/* Loading */}
+      {notifications.loading && notifications.items.length === 0 && (
+        <div className="flex justify-center py-16">
+          <div className="h-8 w-8 animate-spin rounded-full border-4 border-pink-200 border-t-pink-500" />
         </div>
       )}
 
-      {notifications.items.map((notification) => (
-        <NotificationCard
-          key={notification.id}
-          notification={notification}
-          onRead={markRead}
-        />
+      {/* Error */}
+      {notifications.error && (
+        <div className="card border-red-100 bg-red-50 p-4 text-sm text-red-600">
+          Could not load notifications.
+        </div>
+      )}
+
+      {/* Empty */}
+      {!notifications.loading && !notifications.error && notifications.items.length === 0 && (
+        <div className="card p-12 text-center">
+          <div className="mx-auto mb-3 text-4xl">🔔</div>
+          <p className="font-semibold text-gray-700">All caught up!</p>
+          <p className="mt-1 text-sm text-gray-400">
+            Likes, comments and new followers will appear here.
+          </p>
+        </div>
+      )}
+
+      {/* List */}
+      {notifications.items.map((n) => (
+        <NotificationCard key={n.id} notification={n} onRead={markRead} />
       ))}
 
-      {notifications.loading && (
-        <p className="text-center text-sm text-gray-400">Loading…</p>
+      {notifications.loading && notifications.items.length > 0 && (
+        <div className="flex justify-center py-4">
+          <div className="h-6 w-6 animate-spin rounded-full border-4 border-pink-200 border-t-pink-500" />
+        </div>
       )}
-      {notifications.hasMore && (
+
+      {!notifications.loading && notifications.hasMore && (
         <button
           type="button"
           onClick={notifications.loadMore}
-          className="w-full rounded-md border border-gray-300 bg-white py-2 text-sm font-medium text-gray-700"
+          className="card mt-2 w-full py-3 text-sm font-semibold text-pink-500 hover:bg-pink-50"
         >
-          Load more notifications
+          Load more ↓
         </button>
       )}
-    </section>
+    </div>
   );
 }

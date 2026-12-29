@@ -1,7 +1,3 @@
-// Registration screen. Password rules are mirrored from the backend
-// (minimum length and the shared secret format hints) so most mistakes are
-// caught before a request is even sent.
-
 import { useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 
@@ -11,132 +7,115 @@ export default function RegisterPage() {
   const { user, loading, register } = useAuth();
   const navigate = useNavigate();
 
-  const [form, setForm] = useState({
-    username: "",
-    email: "",
-    password: "",
-    confirmPassword: "",
-  });
+  const [form, setForm] = useState({ username: "", email: "", password: "", confirm: "" });
+  const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
-  if (!loading && user) {
-    return <Navigate to="/" replace />;
-  }
+  if (!loading && user) return <Navigate to="/" replace />;
 
-  function updateField(field) {
-    return (event) =>
-      setForm((current) => ({ ...current, [field]: event.target.value }));
-  }
+  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
-  async function handleSubmit(event) {
-    event.preventDefault();
+  async function handleSubmit(e) {
+    e.preventDefault();
     setError(null);
-
-    if (form.password !== form.confirmPassword) {
-      setError("The two passwords do not match.");
-      return;
-    }
-    if (form.password.length < 8) {
-      setError("The password needs at least 8 characters.");
-      return;
-    }
-
+    if (form.password !== form.confirm) return setError("Passwords don't match.");
+    if (form.password.length < 8) return setError("Password needs at least 8 characters.");
     setSubmitting(true);
     try {
-      await register({
-        username: form.username,
-        email: form.email,
-        password: form.password,
-      });
+      await register({ username: form.username, email: form.email, password: form.password });
       navigate("/");
-    } catch (requestError) {
-      const details = requestError.data;
-      if (details && details.username) {
-        setError("That username is already taken.");
-      } else if (details && details.email) {
-        setError("That email is already registered.");
-      } else if (details && details.password) {
-        setError(details.password[0]);
-      } else {
-        setError("Registration failed. Please check your details.");
-      }
+    } catch (err) {
+      const d = err.data;
+      if (d?.username) setError("That username is already taken.");
+      else if (d?.email) setError("That email is already registered.");
+      else if (d?.password) setError(d.password[0]);
+      else setError("Registration failed. Please check your details.");
     } finally {
       setSubmitting(false);
     }
   }
 
-  const inputClass =
-    "mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500";
-
   return (
-    <section className="mx-auto max-w-sm rounded-lg border border-gray-200 bg-white p-6">
-      <h1 className="text-xl font-semibold text-gray-900">
-        Create your MiniSocial account
-      </h1>
+    <div className="flex min-h-[80vh] items-center justify-center px-4">
+      <div className="w-full max-w-sm">
 
-      <form onSubmit={handleSubmit} className="mt-4 space-y-3">
-        <label className="block text-sm font-medium text-gray-700">
-          Username
-          <input
-            type="text"
-            value={form.username}
-            onChange={updateField("username")}
-            required
-            className={inputClass}
-          />
-        </label>
+        <div className="mb-8 text-center">
+          <h1 className="gradient-text text-4xl font-black tracking-tight">MiniSocial</h1>
+          <p className="mt-2 text-sm text-gray-500">Sign up to see photos from your friends</p>
+        </div>
 
-        <label className="block text-sm font-medium text-gray-700">
-          Email
-          <input
-            type="email"
-            value={form.email}
-            onChange={updateField("email")}
-            required
-            className={inputClass}
-          />
-        </label>
+        <div className="card p-8">
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {[
+              { label: "Username", key: "username", type: "text", placeholder: "choose_a_username" },
+              { label: "Email", key: "email", type: "email", placeholder: "you@email.com" },
+            ].map(({ label, key, type, placeholder }) => (
+              <div key={key}>
+                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-gray-500">
+                  {label}
+                </label>
+                <input
+                  type={type}
+                  value={form[key]}
+                  onChange={set(key)}
+                  placeholder={placeholder}
+                  required
+                  className="input-field"
+                />
+              </div>
+            ))}
 
-        <label className="block text-sm font-medium text-gray-700">
-          Password
-          <input
-            type="password"
-            value={form.password}
-            onChange={updateField("password")}
-            required
-            className={inputClass}
-          />
-        </label>
+            {["password", "confirm"].map((key) => (
+              <div key={key}>
+                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-gray-500">
+                  {key === "password" ? "Password" : "Confirm Password"}
+                </label>
+                <div className="relative">
+                  <input
+                    type={showPass ? "text" : "password"}
+                    value={form[key]}
+                    onChange={set(key)}
+                    placeholder="••••••••"
+                    required
+                    className="input-field pr-10"
+                  />
+                  {key === "password" && (
+                    <button
+                      type="button"
+                      onClick={() => setShowPass((v) => !v)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-gray-400"
+                    >
+                      {showPass ? "Hide" : "Show"}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
 
-        <label className="block text-sm font-medium text-gray-700">
-          Confirm password
-          <input
-            type="password"
-            value={form.confirmPassword}
-            onChange={updateField("confirmPassword")}
-            required
-            className={inputClass}
-          />
-        </label>
+            {error && (
+              <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600 border border-red-100">
+                {error}
+              </div>
+            )}
 
-        {error && <p className="text-sm text-red-600">{error}</p>}
+            <button
+              type="submit"
+              disabled={submitting}
+              className="btn-gradient w-full rounded-lg py-2.5 font-semibold text-sm mt-2"
+            >
+              {submitting ? "Creating account…" : "Create Account"}
+            </button>
+          </form>
+        </div>
 
-        <button
-          type="submit"
-          disabled={submitting}
-          className="w-full rounded-md bg-blue-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
-        >
-          {submitting ? "Creating account…" : "Register"}
-        </button>
-      </form>
-
-      <p className="mt-4 text-center text-sm text-gray-600">
-        Already registered?{" "}
-        <Link to="/login" className="font-medium text-blue-600">
-          Log in
-        </Link>
-      </p>
-    </section>
+        <div className="card mt-4 p-4 text-center text-sm text-gray-600">
+          Already have an account?{" "}
+          <Link to="/login" className="font-semibold text-pink-500 hover:text-pink-600">
+            Log in
+          </Link>
+        </div>
+      </div>
+    </div>
   );
 }

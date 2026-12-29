@@ -1,24 +1,17 @@
-// One row in the search results and follower/following lists.
-
 import { Link } from "react-router-dom";
-
 import Avatar from "./Avatar";
 
 export default function UserCard({ user }) {
   return (
-    <div className="mb-2 flex items-center gap-3 rounded-lg border border-gray-200 bg-white p-4">
-      <Link to={`/users/${user.id}`}>
-        <Avatar user={user} className="h-12 w-12" />
-      </Link>
-      <div>
-        <Link
-          to={`/users/${user.id}`}
-          className="font-medium text-gray-900 hover:underline"
-        >
-          {user.username}
-        </Link>
-        <p className="text-sm text-gray-500">View profile</p>
+    <Link
+      to={`/users/${user.id}`}
+      className="card mb-2 flex items-center gap-3 p-3 hover:shadow-md transition-shadow"
+    >
+      <Avatar user={user} className="h-11 w-11" ring />
+      <div className="min-w-0">
+        <p className="font-semibold text-sm text-gray-900 truncate">{user.username}</p>
+        <p className="text-xs text-gray-400">View profile →</p>
       </div>
-    </div>
+    </Link>
   );
 }

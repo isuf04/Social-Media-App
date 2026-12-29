@@ -1,13 +1,13 @@
-// Create-post screen. The caption is optional and the image is optional,
-// but one of the two is required — the same rule the backend enforces.
-
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-
 import { api } from "../api/client";
+import { useAuth } from "../context/AuthContext";
+import Avatar from "../components/Avatar";
 
 export default function CreatePostPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const fileRef = useRef(null);
 
   const [caption, setCaption] = useState("");
   const [file, setFile] = useState(null);
@@ -15,87 +15,153 @@ export default function CreatePostPage() {
   const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
-  function onFileChange(event) {
-    const selected = event.target.files?.[0] || null;
+  function onFileChange(e) {
+    const selected = e.target.files?.[0] || null;
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
     setFile(selected);
     setPreviewUrl(selected ? URL.createObjectURL(selected) : null);
+    setError(null);
   }
 
-  async function handleSubmit(event) {
-    event.preventDefault();
-    setError(null);
+  function removeImage() {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setFile(null);
+    setPreviewUrl(null);
+    if (fileRef.current) fileRef.current.value = "";
+  }
 
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setError(null);
     if (!caption.trim() && !file) {
-      setError("Write a caption or choose an image.");
+      setError("Add a caption or choose a photo.");
       return;
     }
-
     const formData = new FormData();
     if (caption.trim()) formData.append("caption", caption.trim());
     if (file) formData.append("image", file);
-
     setSubmitting(true);
     try {
       await api("/posts/", { method: "POST", form: formData });
       navigate("/");
-    } catch (requestError) {
-      const details = requestError.data;
-      setError(
-        details && details.image
-          ? details.image[0]
-          : details && details.non_field_errors
-            ? details.non_field_errors[0]
-            : "The post could not be created."
-      );
+    } catch (err) {
+      const d = err.data;
+      if (d?.image) setError(d.image[0]);
+      else if (d?.non_field_errors) setError(d.non_field_errors[0]);
+      else if (err.status === 400 && d?.detail) setError(d.detail);
+      else setError("Post could not be created. Please try again.");
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <section className="rounded-lg border border-gray-200 bg-white p-6">
-      <h1 className="text-xl font-semibold text-gray-900">Create a post</h1>
+    <div className="mx-auto max-w-lg">
+      {/* Header */}
+      <div className="card mb-4 flex items-center gap-3 p-4">
+        <Avatar user={user} className="h-10 w-10" ring />
+        <div>
+          <p className="font-semibold text-sm text-gray-900">{user?.username}</p>
+          <p className="text-xs text-gray-400">Create new post</p>
+        </div>
+      </div>
 
-      <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-        <label className="block text-sm font-medium text-gray-700">
-          Caption
-          <textarea
-            value={caption}
-            onChange={(event) => setCaption(event.target.value)}
-            rows={3}
-            placeholder="Say something…"
-            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
-          />
-        </label>
-
-        <label className="block text-sm font-medium text-gray-700">
-          Image (JPEG, PNG or WebP, max 5 MB)
-          <input
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            onChange={onFileChange}
-            className="mt-1 block w-full text-sm text-gray-600 file:mr-3 file:rounded-md file:border-0 file:bg-gray-100 file:px-3 file:py-2 file:text-sm"
-          />
-        </label>
-
-        {previewUrl && (
-          <img
-            src={previewUrl}
-            alt="Selected preview"
-            className="max-h-64 rounded-md object-cover"
-          />
+      <div className="card overflow-hidden">
+        {/* Image picker area */}
+        {previewUrl ? (
+          <div className="relative">
+            <img
+              src={previewUrl}
+              alt="Preview"
+              className="max-h-80 w-full object-cover"
+            />
+            <button
+              type="button"
+              onClick={removeImage}
+              className="absolute right-3 top-3 rounded-full bg-black/60 p-1.5 text-white hover:bg-black/80"
+              title="Remove image"
+            >
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2.5}>
+                <path strokeLinecap="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            className="flex w-full flex-col items-center justify-center gap-3 py-12 bg-gradient-to-br from-gray-50 to-pink-50 hover:from-pink-50 hover:to-purple-50 transition-colors border-b border-dashed border-gray-200"
+          >
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-white shadow-sm text-2xl">
+              📷
+            </div>
+            <p className="text-sm font-medium text-gray-600">Click to add a photo</p>
+            <p className="text-xs text-gray-400">JPEG, PNG or WebP · Max 5 MB</p>
+          </button>
         )}
 
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          onChange={onFileChange}
+          className="hidden"
+        />
 
-        <button
-          type="submit"
-          disabled={submitting}
-          className="rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
-        >
-          {submitting ? "Publishing…" : "Publish post"}
-        </button>
-      </form>
-    </section>
+        {/* Caption input */}
+        <div className="p-4">
+          <textarea
+            value={caption}
+            onChange={(e) => setCaption(e.target.value)}
+            placeholder="Write a caption…"
+            rows={3}
+            maxLength={1000}
+            className="w-full resize-none text-sm text-gray-800 placeholder-gray-400 outline-none leading-relaxed"
+          />
+          <div className="mt-1 text-right text-xs text-gray-300">{caption.length}/1000</div>
+
+          {!previewUrl && (
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              className="mt-1 text-xs font-medium text-pink-500 hover:text-pink-600"
+            >
+              + Add photo
+            </button>
+          )}
+        </div>
+
+        {/* Error */}
+        {error && (
+          <div className="mx-4 mb-3 rounded-xl bg-red-50 border border-red-100 px-4 py-2.5 text-sm text-red-600">
+            {error}
+          </div>
+        )}
+
+        {/* Submit */}
+        <div className="border-t border-gray-100 p-4 flex gap-3">
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            className="flex-1 rounded-xl border border-gray-200 py-2.5 text-sm font-semibold text-gray-600 hover:bg-gray-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            onClick={handleSubmit}
+            disabled={submitting || (!caption.trim() && !file)}
+            className="flex-1 btn-gradient rounded-xl py-2.5 text-sm font-semibold disabled:opacity-50"
+          >
+            {submitting ? (
+              <span className="flex items-center justify-center gap-2">
+                <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+                Sharing…
+              </span>
+            ) : "Share Post"}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

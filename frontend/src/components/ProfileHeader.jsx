@@ -1,60 +1,77 @@
-// The top block of a profile page: avatar, name, bio, live counts, links to
-// the follower lists, and either an edit button (own profile) or a follow
-// button (someone else's profile).
-
 import { Link } from "react-router-dom";
-
 import Avatar from "./Avatar";
 import FollowButton from "./FollowButton";
 
 export default function ProfileHeader({ profile }) {
   return (
-    <section className="mb-6 rounded-lg border border-gray-200 bg-white p-6">
-      <div className="flex items-start gap-6">
-        <Avatar user={profile} className="h-20 w-20" />
-        <div className="flex-1">
-          <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-xl font-semibold text-gray-900">
-              {profile.username}
-            </h1>
+    <div className="card mb-4 overflow-hidden">
+      {/* Gradient banner */}
+      <div
+        className="h-28 w-full"
+        style={{ background: "linear-gradient(135deg, #f97316 0%, #ec4899 50%, #a855f7 100%)" }}
+      />
+
+      <div className="px-5 pb-5">
+        {/* Avatar overlapping banner */}
+        <div className="flex items-end justify-between -mt-10 mb-3">
+          <div className="avatar-ring">
+            <Avatar
+              user={profile}
+              className="h-20 w-20 border-4 border-white"
+            />
+          </div>
+          <div className="flex gap-2 items-center">
             {profile.is_self ? (
               <Link
                 to="/profile/edit"
-                className="rounded-md border border-gray-300 px-3 py-1 text-sm font-medium text-gray-800"
+                className="rounded-lg border border-gray-300 bg-white px-4 py-1.5 text-sm font-semibold text-gray-800 hover:bg-gray-50"
               >
-                Edit profile
+                Edit Profile
               </Link>
             ) : (
-              <FollowButton
-                userId={profile.id}
-                initialFollowing={profile.is_following}
-              />
+              <FollowButton userId={profile.id} initialFollowing={profile.is_following} />
             )}
           </div>
+        </div>
 
-          <div className="mt-2 flex gap-6 text-sm text-gray-600">
-            <span>
-              <strong className="text-gray-900">{profile.posts_count}</strong>{" "}
-              posts
-            </span>
-            <span>
-              <strong className="text-gray-900">{profile.followers_count}</strong>{" "}
-              followers
-            </span>
-            <span>
-              <strong className="text-gray-900">{profile.following_count}</strong>{" "}
-              following
-            </span>
-          </div>
+        {/* Name + bio */}
+        <h1 className="text-lg font-bold text-gray-900">{profile.username}</h1>
+        {(profile.first_name || profile.last_name) && (
+          <p className="text-sm text-gray-600">{profile.first_name} {profile.last_name}</p>
+        )}
+        {profile.bio && (
+          <p className="mt-1.5 text-sm text-gray-700 leading-snug">{profile.bio}</p>
+        )}
 
-          {profile.bio && <p className="mt-3 text-sm">{profile.bio}</p>}
-
-          <div className="mt-3 flex gap-4 text-xs font-medium text-blue-600">
-            <Link to={`/users/${profile.id}/followers`}>View followers</Link>
-            <Link to={`/users/${profile.id}/following`}>View following</Link>
-          </div>
+        {/* Stats */}
+        <div className="mt-4 flex gap-6">
+          {[
+            { label: "Posts", value: profile.posts_count },
+            {
+              label: "Followers",
+              value: profile.followers_count,
+              to: `/users/${profile.id}/followers`,
+            },
+            {
+              label: "Following",
+              value: profile.following_count,
+              to: `/users/${profile.id}/following`,
+            },
+          ].map(({ label, value, to }) =>
+            to ? (
+              <Link key={label} to={to} className="flex flex-col items-center hover:opacity-80">
+                <span className="text-lg font-bold text-gray-900">{value}</span>
+                <span className="text-xs text-gray-500">{label}</span>
+              </Link>
+            ) : (
+              <div key={label} className="flex flex-col items-center">
+                <span className="text-lg font-bold text-gray-900">{value}</span>
+                <span className="text-xs text-gray-500">{label}</span>
+              </div>
+            )
+          )}
         </div>
       </div>
-    </section>
+    </div>
   );
 }

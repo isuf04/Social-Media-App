@@ -1,1 +1,64 @@
 @import "tailwindcss";
+
+/* ── Custom CSS variables for the MiniSocial brand ── */
+@theme {
+  --color-brand-start: #f97316;   /* orange-500  */
+  --color-brand-end:   #ec4899;   /* pink-500    */
+  --color-brand-purple: #a855f7;  /* purple-500  */
+}
+
+/* ── Utility: Instagram-style gradient on text ── */
+.gradient-text {
+  background: linear-gradient(135deg, #f97316, #ec4899, #a855f7);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* ── Utility: gradient button ── */
+.btn-gradient {
+  background: linear-gradient(135deg, #f97316, #ec4899, #a855f7);
+  color: white;
+  border: none;
+  transition: opacity 0.2s;
+}
+.btn-gradient:hover { opacity: 0.88; }
+.btn-gradient:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ── Utility: avatar ring (gradient border) ── */
+.avatar-ring {
+  padding: 2px;
+  background: linear-gradient(135deg, #f97316, #ec4899, #a855f7);
+  border-radius: 9999px;
+}
+.avatar-ring > * {
+  display: block;
+  border: 2px solid white;
+  border-radius: 9999px;
+}
+
+/* ── Smooth scroll ── */
+html { scroll-behavior: smooth; }
+
+/* ── Card shadow ── */
+.card {
+  background: white;
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.08), 0 1px 2px rgba(0,0,0,0.04);
+  border: 1px solid #f3f4f6;
+}
+
+/* ── Input focus ring ── */
+.input-field {
+  width: 100%;
+  padding: 0.625rem 0.875rem;
+  font-size: 0.875rem;
+  border: 1.5px solid #e5e7eb;
+  border-radius: 0.5rem;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.input-field:focus {
+  border-color: #ec4899;
+  box-shadow: 0 0 0 3px rgba(236, 72, 153, 0.12);
+}

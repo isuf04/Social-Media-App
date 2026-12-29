@@ -28,14 +28,23 @@ class CloudinaryImageStorage:
         """Stores the file on Cloudinary and returns its public id."""
         if not cloudinary.config().cloud_name:
             raise ImageUploadError(
-                "Image uploads are not configured: missing Cloudinary credentials."
+                "Image uploads are not configured: add your Cloudinary "
+                "credentials to backend/.env and restart the server."
             )
-        result = cloudinary.uploader.upload(
-            uploaded_file,
-            folder=self.folder,
-            public_id=f"{uuid.uuid4()}",
-            resource_type="image",
-        )
+        try:
+            result = cloudinary.uploader.upload(
+                uploaded_file,
+                folder=self.folder,
+                public_id=f"{uuid.uuid4()}",
+                resource_type="image",
+            )
+        except Exception as exc:
+            # Catches cloudinary.exceptions.AuthorizationRequired and any
+            # network error so they surface as a clean 400 to the caller.
+            raise ImageUploadError(
+                f"Image upload failed: {exc}. "
+                "Check your Cloudinary credentials in backend/.env."
+            ) from exc
         return result["public_id"]
 
     def delete(self, public_id):

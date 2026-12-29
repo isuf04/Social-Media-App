@@ -1,14 +1,11 @@
-// Follow/unfollow toggle shown on profile headers.
-
 import { useState } from "react";
-
 import { api } from "../api/client";
 
 export default function FollowButton({ userId, initialFollowing }) {
   const [following, setFollowing] = useState(Boolean(initialFollowing));
   const [busy, setBusy] = useState(false);
 
-  async function toggleFollow() {
+  async function toggle() {
     if (busy) return;
     setBusy(true);
     try {
@@ -19,12 +16,8 @@ export default function FollowButton({ userId, initialFollowing }) {
         await api(`/users/${userId}/follow/`, { method: "POST" });
         setFollowing(true);
       }
-    } catch (error) {
-      if (error.status === 400) {
-        setFollowing(!following);
-      } else {
-        alert("The follow action failed. Please try again.");
-      }
+    } catch (err) {
+      if (err.status === 400) setFollowing(!following);
     } finally {
       setBusy(false);
     }
@@ -33,12 +26,12 @@ export default function FollowButton({ userId, initialFollowing }) {
   return (
     <button
       type="button"
-      onClick={toggleFollow}
+      onClick={toggle}
       disabled={busy}
-      className={`rounded-md px-4 py-1 text-sm font-medium disabled:opacity-50 ${
+      className={`rounded-lg px-5 py-1.5 text-sm font-semibold transition-all disabled:opacity-60 ${
         following
-          ? "border border-gray-300 bg-white text-gray-800"
-          : "bg-blue-600 text-white"
+          ? "border border-gray-300 bg-white text-gray-800 hover:bg-gray-50"
+          : "btn-gradient"
       }`}
     >
       {following ? "Following" : "Follow"}
